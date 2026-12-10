@@ -49,15 +49,19 @@ export default function VoiceAiPage() {
   };
 
   const speakText = (text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.02;
-    setOrbMode("speaking");
-    utter.onend = () => {
-      setOrbMode(callActive ? "listening" : "idle");
-    };
-    window.speechSynthesis.speak(utter);
+    try {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.02;
+      setOrbMode("speaking");
+      utter.onend = () => {
+        setOrbMode(callActive ? "listening" : "idle");
+      };
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore speech synthesis errors in restricted environments
+    }
   };
 
   const startBrowserVoice = () => {
@@ -133,8 +137,15 @@ export default function VoiceAiPage() {
       speakText(reply);
     };
 
-    rec.start();
-    recognitionRef.current = rec;
+    try {
+      rec.onerror = () => {
+        // Gracefully keep browser session active for manual/fallback interaction
+      };
+      rec.start();
+      recognitionRef.current = rec;
+    } catch {
+      recognitionRef.current = null;
+    }
   };
 
   const endCall = () => {

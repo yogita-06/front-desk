@@ -1,4 +1,6 @@
-import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { getDb, getSqlClient, isDatabaseConfigured } from "@/db";
+import * as schema from "@/db/schema";
 import {
   DEMO_BUSINESS_ID,
   DEMO_BUSINESS_SLUG,
@@ -7,11 +9,14 @@ import {
 import { computeAvailableSlots, hasAppointmentConflict } from "@/lib/scheduling/engine";
 import { generateConfirmationCode } from "@/lib/utils";
 import type {
+  AITone,
   Appointment,
+  AppointmentStatus,
   Business,
   BusinessHour,
   ChatMessage,
   Conversation,
+  ConversationStatus,
   DashboardMetrics,
   FollowUpItem,
   IntegrationItem,
@@ -20,28 +25,150 @@ import type {
   LeadStatus,
   NotificationItem,
   Service,
+  StaffAvailability,
   TimeSlot,
 } from "@/types/domain";
 
-function getAdminClientIfAvailable() {
-  return createSupabaseAdminClient();
+function mapBusiness(row: typeof schema.businesses.$inferSelect): Business {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    industry: row.industry,
+    tagline: row.tagline,
+    description: row.description,
+    phone: row.phone,
+    email: row.email,
+    website: row.website,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    postal_code: row.postalCode,
+    country: row.country,
+    timezone: row.timezone,
+    service_areas: row.serviceAreas ?? [],
+    ai_receptionist_name: row.aiReceptionistName,
+    ai_tone: row.aiTone as AITone,
+    custom_instructions: row.customInstructions,
+    cancellation_policy: row.cancellationPolicy,
+    brand_color: row.brandColor,
+    widget_greeting: row.widgetGreeting,
+    approved_domains: row.approvedDomains ?? [],
+    booking_buffer_minutes: row.bookingBufferMinutes,
+    max_advance_days: row.maxAdvanceDays,
+    data_retention_days: row.dataRetentionDays,
+    is_demo: row.isDemo,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function mapService(row: typeof schema.services.$inferSelect): Service {
+  return {
+    id: row.id,
+    business_id: row.businessId,
+    name: row.name,
+    category: row.category,
+    description: row.description,
+    duration_minutes: row.durationMinutes,
+    price_min: row.priceMin ? Number(row.priceMin) : null,
+    price_max: row.priceMax ? Number(row.priceMax) : null,
+    price_label: row.priceLabel,
+    requires_address: row.requiresAddress,
+    is_active: row.isActive,
+    sort_order: row.sortOrder,
+  };
+}
+
+function mapLead(row: typeof schema.leads.$inferSelect): Lead {
+  return {
+    id: row.id,
+    business_id: row.businessId,
+    customer_id: row.customerId,
+    service_id: row.serviceId,
+    customer_name: row.customerName,
+    customer_email: row.customerEmail,
+    customer_phone: row.customerPhone,
+    service_requested: row.serviceRequested,
+    postal_code: row.postalCode,
+    address: row.address,
+    urgency: row.urgency as Lead["urgency"],
+    status: row.status as LeadStatus,
+    source: row.source as Lead["source"],
+    estimated_value: row.estimatedValue ? Number(row.estimatedValue) : null,
+    follow_up_notes: row.followUpNotes,
+    qualification_summary: row.qualificationSummary,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function mapAppointment(row: typeof schema.appointments.$inferSelect): Appointment {
+  return {
+    id: row.id,
+    business_id: row.businessId,
+    customer_id: row.customerId,
+    lead_id: row.leadId,
+    service_id: row.serviceId,
+    confirmation_code: row.confirmationCode,
+    customer_name: row.customerName,
+    customer_email: row.customerEmail,
+    customer_phone: row.customerPhone,
+    service_name: row.serviceName,
+    address: row.address,
+    notes: row.notes,
+    assigned_staff: row.assignedStaff,
+    start_time: row.startTime.toISOString(),
+    end_time: row.endTime.toISOString(),
+    status: row.status as AppointmentStatus,
+    google_calendar_event_id: row.googleCalendarEventId,
+    reminder_sent_at: row.reminderSentAt ? row.reminderSentAt.toISOString() : null,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function mapKb(row: typeof schema.knowledgeBase.$inferSelect): KnowledgeBaseItem {
+  return {
+    id: row.id,
+    business_id: row.businessId,
+    category: row.category as KnowledgeBaseItem["category"],
+    title: row.title,
+    content: row.content,
+    is_active: row.isActive,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function mapNotification(row: typeof schema.notifications.$inferSelect): NotificationItem {
+  return {
+    id: row.id,
+    business_id: row.businessId,
+    type: row.type as NotificationItem["type"],
+    title: row.title,
+    message: row.message,
+    is_read: row.isRead,
+    related_entity_id: row.relatedEntityId,
+    created_at: row.createdAt.toISOString(),
+  };
 }
 
 export async function getBusinessBySlugOrId(identifier?: string): Promise<Business | null> {
   const slugOrId = identifier || DEMO_BUSINESS_SLUG;
-  const admin = getAdminClientIfAvailable();
 
-  if (admin) {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       slugOrId
     );
-    const { data, error } = await admin
-      .from("businesses")
-      .select("*")
-      .eq(isUuid ? "id" : "slug", slugOrId)
-      .maybeSingle();
+    const [row] = await db
+      .select()
+      .from(schema.businesses)
+      .where(isUuid ? eq(schema.businesses.id, slugOrId) : eq(schema.businesses.slug, slugOrId))
+      .limit(1);
 
-    if (!error && data) return data as Business;
+    return row ? mapBusiness(row) : null;
   }
 
   const demo = getDemoDatabase();
@@ -53,15 +180,16 @@ export async function getBusinessBySlugOrId(identifier?: string): Promise<Busine
 }
 
 export async function getServicesForBusiness(businessId: string): Promise<Service[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("services")
-      .select("*")
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true });
-    if (!error && data && data.length > 0) return data as Service[];
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.services)
+      .where(
+        and(eq(schema.services.businessId, businessId), eq(schema.services.isActive, true))
+      )
+      .orderBy(asc(schema.services.sortOrder));
+    return rows.map(mapService);
   }
   return getDemoDatabase().services.filter(
     (s) => s.business_id === businessId && s.is_active
@@ -71,15 +199,19 @@ export async function getServicesForBusiness(businessId: string): Promise<Servic
 export async function getKnowledgeBaseForBusiness(
   businessId: string
 ): Promise<KnowledgeBaseItem[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("knowledge_base")
-      .select("*")
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .order("created_at", { ascending: false });
-    if (!error && data) return data as KnowledgeBaseItem[];
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.knowledgeBase)
+      .where(
+        and(
+          eq(schema.knowledgeBase.businessId, businessId),
+          eq(schema.knowledgeBase.isActive, true)
+        )
+      )
+      .orderBy(desc(schema.knowledgeBase.createdAt));
+    return rows.map(mapKb);
   }
   return getDemoDatabase().knowledgeBase.filter(
     (k) => k.business_id === businessId && k.is_active
@@ -88,22 +220,26 @@ export async function getKnowledgeBaseForBusiness(
 
 export async function addKnowledgeBaseItem(
   businessId: string,
-  input: { category: KnowledgeBaseItem["category"]; title: string; content: string; isActive: boolean }
+  input: {
+    category: KnowledgeBaseItem["category"];
+    title: string;
+    content: string;
+    isActive: boolean;
+  }
 ): Promise<KnowledgeBaseItem> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("knowledge_base")
-      .insert({
-        business_id: businessId,
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .insert(schema.knowledgeBase)
+      .values({
+        businessId,
         category: input.category,
         title: input.title,
         content: input.content,
-        is_active: input.isActive,
+        isActive: input.isActive,
       })
-      .select("*")
-      .single();
-    if (!error && data) return data as KnowledgeBaseItem;
+      .returning();
+    return mapKb(row);
   }
 
   const now = new Date().toISOString();
@@ -121,16 +257,24 @@ export async function addKnowledgeBaseItem(
   return item;
 }
 
-export async function deleteKnowledgeBaseItem(businessId: string, itemId: string): Promise<boolean> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { error } = await admin
-      .from("knowledge_base")
-      .delete()
-      .eq("business_id", businessId)
-      .eq("id", itemId);
-    if (!error) return true;
+export async function deleteKnowledgeBaseItem(
+  businessId: string,
+  itemId: string
+): Promise<boolean> {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const deleted = await db
+      .delete(schema.knowledgeBase)
+      .where(
+        and(
+          eq(schema.knowledgeBase.businessId, businessId),
+          eq(schema.knowledgeBase.id, itemId)
+        )
+      )
+      .returning({ id: schema.knowledgeBase.id });
+    return deleted.length > 0;
   }
+
   const db = getDemoDatabase();
   const before = db.knowledgeBase.length;
   db.knowledgeBase = db.knowledgeBase.filter(
@@ -140,16 +284,46 @@ export async function deleteKnowledgeBaseItem(businessId: string, itemId: string
 }
 
 export async function getBusinessHours(businessId: string): Promise<BusinessHour[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("business_hours")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("day_of_week", { ascending: true });
-    if (!error && data && data.length > 0) return data as BusinessHour[];
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.businessHours)
+      .where(eq(schema.businessHours.businessId, businessId))
+      .orderBy(asc(schema.businessHours.dayOfWeek));
+    return rows.map((r) => ({
+      id: r.id,
+      business_id: r.businessId,
+      day_of_week: r.dayOfWeek,
+      is_closed: r.isClosed,
+      open_time: r.openTime,
+      close_time: r.closeTime,
+    }));
   }
   return getDemoDatabase().businessHours.filter((h) => h.business_id === businessId);
+}
+
+export async function getStaffAvailability(businessId: string): Promise<StaffAvailability[]> {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.staffAvailability)
+      .where(eq(schema.staffAvailability.businessId, businessId));
+    return rows.map((r) => ({
+      id: r.id,
+      business_id: r.businessId,
+      staff_name: r.staffName,
+      staff_role: r.staffRole,
+      is_active: r.isActive,
+      blocked_date: r.blockedDate,
+      blocked_start_time: r.blockedStartTime,
+      blocked_end_time: r.blockedEndTime,
+      is_holiday: r.isHoliday,
+      reason: r.reason,
+    }));
+  }
+  return getDemoDatabase().staffAvailability.filter((s) => s.business_id === businessId);
 }
 
 export async function getAvailableTimeSlots(params: {
@@ -165,11 +339,11 @@ export async function getAvailableTimeSlots(params: {
     services.find((s) => s.id === params.serviceId) ?? services[0] ?? null;
   if (!service) return { slots: [], service: null, business };
 
-  const hours = await getBusinessHours(business.id);
-  const appointments = await getAppointments(business.id);
-  const staffAvailability = getDemoDatabase().staffAvailability.filter(
-    (s) => s.business_id === business.id
-  );
+  const [hours, appointments, staffAvailability] = await Promise.all([
+    getBusinessHours(business.id),
+    getAppointments(business.id),
+    getStaffAvailability(business.id),
+  ]);
 
   const slots = computeAvailableSlots({
     business,
@@ -184,14 +358,14 @@ export async function getAvailableTimeSlots(params: {
 }
 
 export async function getLeads(businessId: string): Promise<Lead[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("leads")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("created_at", { ascending: false });
-    if (!error && data) return data as Lead[];
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.leads)
+      .where(eq(schema.leads.businessId, businessId))
+      .orderBy(desc(schema.leads.createdAt));
+    return rows.map(mapLead);
   }
   return getDemoDatabase().leads.filter((l) => l.business_id === businessId);
 }
@@ -211,35 +385,34 @@ export async function createLead(
     estimatedValue?: number;
   }
 ): Promise<Lead> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("leads")
-      .insert({
-        business_id: businessId,
-        customer_name: input.customerName,
-        customer_email: input.customerEmail || null,
-        customer_phone: input.customerPhone || null,
-        service_requested: input.serviceRequested || null,
-        postal_code: input.postalCode || null,
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .insert(schema.leads)
+      .values({
+        businessId,
+        customerName: input.customerName,
+        customerEmail: input.customerEmail || null,
+        customerPhone: input.customerPhone || null,
+        serviceRequested: input.serviceRequested || null,
+        postalCode: input.postalCode || null,
         address: input.address || null,
         urgency: input.urgency ?? "normal",
         status: "qualified",
         source: input.source ?? "ai_chat",
-        qualification_summary: input.qualificationSummary || null,
-        estimated_value: input.estimatedValue ?? null,
+        qualificationSummary: input.qualificationSummary || null,
+        estimatedValue:
+          input.estimatedValue !== undefined ? String(input.estimatedValue) : null,
       })
-      .select("*")
-      .single();
-    if (!error && data) {
-      await createNotification(businessId, {
-        type: "new_lead",
-        title: "New Qualified Lead Captured",
-        message: `${input.customerName} inquired about ${input.serviceRequested ?? "a service"}.`,
-        relatedEntityId: data.id,
-      });
-      return data as Lead;
-    }
+      .returning();
+
+    await createNotification(businessId, {
+      type: "new_lead",
+      title: "New Qualified Lead Captured",
+      message: `${input.customerName} inquired about ${input.serviceRequested ?? "a service"}.`,
+      relatedEntityId: row.id,
+    });
+    return mapLead(row);
   }
 
   const now = new Date().toISOString();
@@ -275,20 +448,20 @@ export async function updateLead(
   leadId: string,
   patch: { status?: LeadStatus; followUpNotes?: string; estimatedValue?: number }
 ): Promise<Lead | null> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("leads")
-      .update({
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .update(schema.leads)
+      .set({
         ...(patch.status ? { status: patch.status } : {}),
-        ...(patch.followUpNotes !== undefined ? { follow_up_notes: patch.followUpNotes } : {}),
-        ...(patch.estimatedValue !== undefined ? { estimated_value: patch.estimatedValue } : {}),
+        ...(patch.followUpNotes !== undefined ? { followUpNotes: patch.followUpNotes } : {}),
+        ...(patch.estimatedValue !== undefined
+          ? { estimatedValue: String(patch.estimatedValue) }
+          : {}),
       })
-      .eq("business_id", businessId)
-      .eq("id", leadId)
-      .select("*")
-      .single();
-    if (!error && data) return data as Lead;
+      .where(and(eq(schema.leads.businessId, businessId), eq(schema.leads.id, leadId)))
+      .returning();
+    return row ? mapLead(row) : null;
   }
 
   const lead = getDemoDatabase().leads.find(
@@ -303,14 +476,14 @@ export async function updateLead(
 }
 
 export async function getAppointments(businessId: string): Promise<Appointment[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("appointments")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("start_time", { ascending: true });
-    if (!error && data) return data as Appointment[];
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.appointments)
+      .where(eq(schema.appointments.businessId, businessId))
+      .orderBy(asc(schema.appointments.startTime));
+    return rows.map(mapAppointment);
   }
   return getDemoDatabase().appointments.filter((a) => a.business_id === businessId);
 }
@@ -346,62 +519,87 @@ export async function bookAppointment(params: {
     params.endTime ?? new Date(startMs + durationMin * 60_000).toISOString();
   const confirmationCode = generateConfirmationCode("HS");
 
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin.rpc("book_appointment_atomic", {
-      p_business_id: business.id,
-      p_service_id: matchedService?.id ?? null,
-      p_service_name: params.serviceName,
-      p_customer_name: params.customerName,
-      p_customer_email: params.customerEmail ?? null,
-      p_customer_phone: params.customerPhone ?? null,
-      p_address: params.address ?? null,
-      p_notes: params.notes ?? null,
-      p_start_time: params.startTime,
-      p_end_time: endTime,
-      p_confirmation_code: confirmationCode,
-      p_idempotency_key: params.idempotencyKey ?? null,
-    });
+  if (isDatabaseConfigured()) {
+    try {
+      const sql = getSqlClient();
+      const [row] = await sql`
+        SELECT * FROM public.book_appointment_atomic(
+          ${business.id}::uuid,
+          ${matchedService?.id ?? null}::uuid,
+          ${params.serviceName},
+          ${params.customerName},
+          ${params.customerEmail ?? null},
+          ${params.customerPhone ?? null},
+          ${params.address ?? null},
+          ${params.notes ?? null},
+          ${params.startTime}::timestamptz,
+          ${endTime}::timestamptz,
+          ${confirmationCode},
+          ${params.idempotencyKey ?? null}
+        )
+      `;
 
-    if (error) {
-      if (error.message.includes("no_overlapping_business_appointments") || error.code === "23P01") {
-        return { error: "That time slot was just booked. Please select another available slot." };
-      }
-      return { error: error.message };
-    }
+      const appointment: Appointment = {
+        id: row.id,
+        business_id: row.business_id,
+        customer_id: row.customer_id,
+        lead_id: row.lead_id,
+        service_id: row.service_id,
+        confirmation_code: row.confirmation_code,
+        customer_name: row.customer_name,
+        customer_email: row.customer_email,
+        customer_phone: row.customer_phone,
+        service_name: row.service_name,
+        address: row.address,
+        notes: row.notes,
+        assigned_staff: row.assigned_staff,
+        start_time: new Date(row.start_time).toISOString(),
+        end_time: new Date(row.end_time).toISOString(),
+        status: row.status,
+        google_calendar_event_id: row.google_calendar_event_id,
+        reminder_sent_at: row.reminder_sent_at
+          ? new Date(row.reminder_sent_at).toISOString()
+          : null,
+        created_at: new Date(row.created_at).toISOString(),
+        updated_at: new Date(row.updated_at).toISOString(),
+      };
 
-    if (data) {
       await createNotification(business.id, {
         type: "booking_confirmed",
         title: "Appointment Confirmed",
         message: `${params.customerName} booked ${params.serviceName} (${confirmationCode}).`,
-        relatedEntityId: (data as Appointment).id,
+        relatedEntityId: appointment.id,
         idempotencyKey: params.idempotencyKey ? `notif-${params.idempotencyKey}` : undefined,
       });
-      return { appointment: data as Appointment };
+
+      return { appointment };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = (err as { code?: string })?.code;
+      if (msg.includes("no_overlapping_business_appointments") || code === "23P01") {
+        return {
+          error:
+            "That time slot conflicts with an existing reservation. Please choose another available slot.",
+        };
+      }
+      return { error: msg };
     }
   }
 
-  // Demo Store atomic check
+  // Fallback for offline unit tests
   const db = getDemoDatabase();
-  if (params.idempotencyKey) {
-    const existingIdem = db.appointments.find(
-      (a) => a.business_id === business.id && a.notes?.includes(params.idempotencyKey!)
-    );
-    if (existingIdem) return { appointment: existingIdem };
-  }
-
   const businessAppts = db.appointments.filter((a) => a.business_id === business.id);
-  const conflict = hasAppointmentConflict(
-    businessAppts,
-    params.startTime,
-    endTime,
-    business.booking_buffer_minutes
-  );
-
-  if (conflict) {
+  if (
+    hasAppointmentConflict(
+      businessAppts,
+      params.startTime,
+      endTime,
+      business.booking_buffer_minutes
+    )
+  ) {
     return {
-      error: "That time slot conflicts with an existing reservation. Please choose another available slot.",
+      error:
+        "That time slot conflicts with an existing reservation. Please choose another available slot.",
     };
   }
 
@@ -424,7 +622,6 @@ export async function bookAppointment(params: {
     created_at: now,
     updated_at: now,
   };
-
   db.appointments.push(appointment);
   await createNotification(business.id, {
     type: "booking_confirmed",
@@ -432,7 +629,6 @@ export async function bookAppointment(params: {
     message: `${params.customerName} booked ${params.serviceName} (${confirmationCode}).`,
     relatedEntityId: appointment.id,
   });
-
   return { appointment };
 }
 
@@ -453,7 +649,6 @@ export async function rescheduleAppointment(params: {
       (params.confirmationCode &&
         a.confirmation_code.toUpperCase() === params.confirmationCode.toUpperCase())
   );
-
   if (!target) return { error: "Appointment not found" };
 
   const durationMs =
@@ -474,32 +669,40 @@ export async function rescheduleAppointment(params: {
     return { error: "The requested new time slot is unavailable." };
   }
 
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("appointments")
-      .update({
-        start_time: params.newStartTime,
-        end_time: newEndTime,
-        status: "confirmed",
-      })
-      .eq("business_id", business.id)
-      .eq("id", target.id)
-      .select("*")
-      .single();
-    if (!error && data) return { appointment: data as Appointment };
+  if (isDatabaseConfigured()) {
+    try {
+      const db = getDb();
+      const [row] = await db
+        .update(schema.appointments)
+        .set({
+          startTime: new Date(params.newStartTime),
+          endTime: new Date(newEndTime),
+          status: "confirmed",
+        })
+        .where(
+          and(
+            eq(schema.appointments.businessId, business.id),
+            eq(schema.appointments.id, target.id)
+          )
+        )
+        .returning();
+      if (!row) return { error: "Appointment not found" };
+      await createNotification(business.id, {
+        type: "booking_rescheduled",
+        title: "Appointment Rescheduled",
+        message: `${target.customer_name} (${target.confirmation_code}) rescheduled.`,
+        relatedEntityId: target.id,
+      });
+      return { appointment: mapAppointment(row) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Reschedule failed" };
+    }
   }
 
   target.start_time = params.newStartTime;
   target.end_time = newEndTime;
   target.status = "confirmed";
   target.updated_at = new Date().toISOString();
-  await createNotification(business.id, {
-    type: "booking_rescheduled",
-    title: "Appointment Rescheduled",
-    message: `${target.customer_name} (${target.confirmation_code}) rescheduled.`,
-    relatedEntityId: target.id,
-  });
   return { appointment: target };
 }
 
@@ -516,33 +719,36 @@ export async function cancelAppointment(params: {
       (params.confirmationCode &&
         a.confirmation_code.toUpperCase() === params.confirmationCode.toUpperCase())
   );
-
   if (!target) return { error: "Appointment not found" };
 
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("appointments")
-      .update({
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .update(schema.appointments)
+      .set({
         status: "cancelled",
         notes: params.reason ? `Cancelled: ${params.reason}` : target.notes,
       })
-      .eq("business_id", params.businessId)
-      .eq("id", target.id)
-      .select("*")
-      .single();
-    if (!error && data) return { appointment: data as Appointment };
+      .where(
+        and(
+          eq(schema.appointments.businessId, params.businessId),
+          eq(schema.appointments.id, target.id)
+        )
+      )
+      .returning();
+    if (!row) return { error: "Appointment not found" };
+    await createNotification(params.businessId, {
+      type: "booking_cancelled",
+      title: "Appointment Cancelled",
+      message: `${target.customer_name} (${target.confirmation_code}) cancelled.`,
+      relatedEntityId: target.id,
+    });
+    return { appointment: mapAppointment(row) };
   }
 
   target.status = "cancelled";
   if (params.reason) target.notes = `Cancelled: ${params.reason}`;
   target.updated_at = new Date().toISOString();
-  await createNotification(params.businessId, {
-    type: "booking_cancelled",
-    title: "Appointment Cancelled",
-    message: `${target.customer_name} (${target.confirmation_code}) cancelled.`,
-    relatedEntityId: target.id,
-  });
   return { appointment: target };
 }
 
@@ -556,21 +762,21 @@ export async function createNotification(
     idempotencyKey?: string;
   }
 ): Promise<NotificationItem> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("notifications")
-      .insert({
-        business_id: businessId,
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .insert(schema.notifications)
+      .values({
+        businessId,
         type: input.type,
         title: input.title,
         message: input.message,
-        related_entity_id: input.relatedEntityId ?? null,
-        idempotency_key: input.idempotencyKey ?? null,
+        relatedEntityId: input.relatedEntityId ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
       })
-      .select("*")
-      .single();
-    if (!error && data) return data as NotificationItem;
+      .onConflictDoNothing()
+      .returning();
+    if (row) return mapNotification(row);
   }
 
   const item: NotificationItem = {
@@ -588,15 +794,15 @@ export async function createNotification(
 }
 
 export async function getNotifications(businessId: string): Promise<NotificationItem[]> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("notifications")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("created_at", { ascending: false })
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.notifications)
+      .where(eq(schema.notifications.businessId, businessId))
+      .orderBy(desc(schema.notifications.createdAt))
       .limit(30);
-    if (!error && data) return data as NotificationItem[];
+    return rows.map(mapNotification);
   }
   return getDemoDatabase().notifications.filter((n) => n.business_id === businessId);
 }
@@ -604,30 +810,53 @@ export async function getNotifications(businessId: string): Promise<Notification
 export async function getConversations(
   businessId: string
 ): Promise<Array<Conversation & { messages: ChatMessage[] }>> {
-  const db = getDemoDatabase();
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data: convs } = await admin
-      .from("conversations")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("updated_at", { ascending: false })
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const convs = await db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.businessId, businessId))
+      .orderBy(desc(schema.conversations.updatedAt))
       .limit(50);
-    if (convs && convs.length > 0) {
-      const results = await Promise.all(
-        (convs as Conversation[]).map(async (c) => {
-          const { data: msgs } = await admin
-            .from("messages")
-            .select("*")
-            .eq("conversation_id", c.id)
-            .order("created_at", { ascending: true });
-          return { ...c, messages: (msgs as ChatMessage[]) ?? [] };
-        })
-      );
-      return results;
-    }
+
+    return await Promise.all(
+      convs.map(async (c) => {
+        const msgs = await db
+          .select()
+          .from(schema.messages)
+          .where(eq(schema.messages.conversationId, c.id))
+          .orderBy(asc(schema.messages.createdAt));
+        return {
+          id: c.id,
+          business_id: c.businessId,
+          customer_id: c.customerId,
+          lead_id: c.leadId,
+          session_token: c.sessionToken,
+          channel: c.channel as Conversation["channel"],
+          intent: c.intent,
+          status: c.status as ConversationStatus,
+          handoff_requested: c.handoffRequested,
+          handoff_reason: c.handoffReason,
+          customer_name: c.customerName,
+          customer_email: c.customerEmail,
+          customer_phone: c.customerPhone,
+          created_at: c.createdAt.toISOString(),
+          updated_at: c.updatedAt.toISOString(),
+          messages: msgs.map((m) => ({
+            id: m.id,
+            conversation_id: m.conversationId,
+            business_id: m.businessId,
+            role: m.role as ChatMessage["role"],
+            content: m.content,
+            tool_calls: (m.toolCalls as Record<string, unknown>[] | null) ?? null,
+            created_at: m.createdAt.toISOString(),
+          })),
+        };
+      })
+    );
   }
 
+  const db = getDemoDatabase();
   return db.conversations
     .filter((c) => c.business_id === businessId)
     .map((c) => ({
@@ -646,12 +875,67 @@ export async function recordConversationTurn(params: {
   handoffRequested?: boolean;
   handoffReason?: string;
 }): Promise<void> {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [existing] = await db
+      .select()
+      .from(schema.conversations)
+      .where(
+        and(
+          eq(schema.conversations.businessId, params.businessId),
+          eq(schema.conversations.sessionToken, params.sessionToken)
+        )
+      )
+      .limit(1);
+
+    let convId = existing?.id;
+    if (!convId) {
+      const [inserted] = await db
+        .insert(schema.conversations)
+        .values({
+          businessId: params.businessId,
+          sessionToken: params.sessionToken,
+          channel: params.channel,
+          intent: params.intent ?? "general_inquiry",
+          status: params.handoffRequested ? "escalated" : "active",
+          handoffRequested: Boolean(params.handoffRequested),
+          handoffReason: params.handoffReason ?? null,
+        })
+        .returning({ id: schema.conversations.id });
+      convId = inserted.id;
+    } else if (params.handoffRequested) {
+      await db
+        .update(schema.conversations)
+        .set({
+          handoffRequested: true,
+          status: "escalated",
+          handoffReason: params.handoffReason ?? null,
+        })
+        .where(eq(schema.conversations.id, convId));
+    }
+
+    await db.insert(schema.messages).values([
+      {
+        conversationId: convId,
+        businessId: params.businessId,
+        role: "user",
+        content: params.userMessage,
+      },
+      {
+        conversationId: convId,
+        businessId: params.businessId,
+        role: "assistant",
+        content: params.assistantMessage,
+      },
+    ]);
+    return;
+  }
+
   const db = getDemoDatabase();
   let conv = db.conversations.find(
     (c) => c.business_id === params.businessId && c.session_token === params.sessionToken
   );
   const now = new Date().toISOString();
-
   if (!conv) {
     conv = {
       id: `conv-${Date.now()}`,
@@ -666,16 +950,7 @@ export async function recordConversationTurn(params: {
       updated_at: now,
     };
     db.conversations.unshift(conv);
-  } else {
-    conv.updated_at = now;
-    if (params.intent) conv.intent = params.intent;
-    if (params.handoffRequested) {
-      conv.handoff_requested = true;
-      conv.status = "escalated";
-      conv.handoff_reason = params.handoffReason;
-    }
   }
-
   db.messages.push(
     {
       id: `msg-${Date.now()}-u`,
@@ -729,10 +1004,47 @@ export async function getDashboardMetrics(businessId: string): Promise<Dashboard
 }
 
 export async function getIntegrations(businessId: string): Promise<IntegrationItem[]> {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.integrations)
+      .where(eq(schema.integrations.businessId, businessId));
+    return rows.map((r) => ({
+      id: r.id,
+      business_id: r.businessId,
+      provider: r.provider as IntegrationItem["provider"],
+      status: r.status as IntegrationItem["status"],
+      config: (r.config as Record<string, unknown>) ?? {},
+      last_synced_at: r.lastSyncedAt ? r.lastSyncedAt.toISOString() : null,
+    }));
+  }
   return getDemoDatabase().integrations.filter((i) => i.business_id === businessId);
 }
 
 export async function getFollowUps(businessId: string): Promise<FollowUpItem[]> {
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.followUps)
+      .where(eq(schema.followUps.businessId, businessId))
+      .orderBy(desc(schema.followUps.scheduledFor));
+    return rows.map((r) => ({
+      id: r.id,
+      business_id: r.businessId,
+      lead_id: r.leadId,
+      customer_id: r.customerId,
+      channel: r.channel as FollowUpItem["channel"],
+      status: r.status as FollowUpItem["status"],
+      scheduled_for: r.scheduledFor.toISOString(),
+      subject: r.subject,
+      message_body: r.messageBody,
+      sent_at: r.sentAt ? r.sentAt.toISOString() : null,
+      retry_count: r.retryCount,
+      created_at: r.createdAt.toISOString(),
+    }));
+  }
   return getDemoDatabase().followUps.filter((f) => f.business_id === businessId);
 }
 
@@ -740,16 +1052,42 @@ export async function updateBusinessSettings(
   businessId: string,
   patch: Partial<Business>
 ): Promise<Business | null> {
-  const admin = getAdminClientIfAvailable();
-  if (admin) {
-    const { data, error } = await admin
-      .from("businesses")
-      .update(patch)
-      .eq("id", businessId)
-      .select("*")
-      .single();
-    if (!error && data) return data as Business;
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [row] = await db
+      .update(schema.businesses)
+      .set({
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.tagline !== undefined ? { tagline: patch.tagline } : {}),
+        ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+        ...(patch.email !== undefined ? { email: patch.email } : {}),
+        ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
+        ...(patch.ai_receptionist_name !== undefined
+          ? { aiReceptionistName: patch.ai_receptionist_name }
+          : {}),
+        ...(patch.ai_tone !== undefined ? { aiTone: patch.ai_tone } : {}),
+        ...(patch.custom_instructions !== undefined
+          ? { customInstructions: patch.custom_instructions }
+          : {}),
+        ...(patch.cancellation_policy !== undefined
+          ? { cancellationPolicy: patch.cancellation_policy }
+          : {}),
+        ...(patch.brand_color !== undefined ? { brandColor: patch.brand_color } : {}),
+        ...(patch.widget_greeting !== undefined
+          ? { widgetGreeting: patch.widget_greeting }
+          : {}),
+        ...(patch.booking_buffer_minutes !== undefined
+          ? { bookingBufferMinutes: patch.booking_buffer_minutes }
+          : {}),
+        ...(patch.approved_domains !== undefined
+          ? { approvedDomains: patch.approved_domains }
+          : {}),
+      })
+      .where(eq(schema.businesses.id, businessId))
+      .returning();
+    return row ? mapBusiness(row) : null;
   }
+
   const biz = getDemoDatabase().businesses.find((b) => b.id === businessId);
   if (!biz) return null;
   Object.assign(biz, patch, { updated_at: new Date().toISOString() });

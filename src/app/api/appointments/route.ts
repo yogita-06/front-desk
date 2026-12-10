@@ -6,8 +6,16 @@ import {
   getAppointments,
   rescheduleAppointment,
 } from "@/lib/data/repository";
-import { syncAppointmentToGoogleCalendar } from "@/lib/integrations/google-calendar";
-import { sendTransactionalEmail } from "@/lib/integrations/email";
+import {
+  deleteGoogleCalendarEvent,
+  syncAppointmentToGoogleCalendar,
+  updateGoogleCalendarEvent,
+} from "@/lib/integrations/google-calendar";
+import {
+  sendBookingConfirmationEmail,
+  sendCancellationEmail,
+  sendRescheduleEmail,
+} from "@/lib/integrations/email";
 import {
   bookAppointmentSchema,
   cancelAppointmentSchema,
@@ -44,16 +52,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Best-effort Google Calendar & Email notifications
-    const calendarStatus = await syncAppointmentToGoogleCalendar(result.appointment);
-    let emailStatus: { sent: boolean; reason?: string } = { sent: false };
-    if (result.appointment.customer_email) {
-      emailStatus = await sendTransactionalEmail({
-        to: result.appointment.customer_email,
-        subject: `Appointment Confirmed (${result.appointment.confirmation_code})`,
-        html: `<p>Hi ${result.appointment.customer_name},</p><p>Your <strong>${result.appointment.service_name}</strong> appointment is confirmed. Confirmation code: <strong>${result.appointment.confirmation_code}</strong>.</p>`,
-      });
-    }
+    const [calendarStatus, emailStatus] = await Promise.all([
+      syncAppointmentToGoogleCalendar(result.appointment),
+      sendBookingConfirmationEmail(result.appointment),
+    ]);
 
     return NextResponse.json(
       {
@@ -83,8 +85,17 @@ export async function PATCH(req: NextRequest) {
         );
       }
       const res = await cancelAppointment({ businessId, ...parsed.data });
-      if (res.error) return NextResponse.json({ error: res.error }, { status: 404 });
-      return NextResponse.json({ appointment: res.appointment });
+      if (res.error || !res.appointment) {
+        return NextResponse.json({ error: res.error ?? "Not found" }, { status: 404 });
+      }
+      const [calendarStatus, emailStatus] = await Promise.all([
+        deleteGoogleCalendarEvent(res.appointment),
+        sendCancellationEmail(res.appointment),
+      ]);
+      return NextResponse.json({
+        appointment: res.appointment,
+        integrations: { calendarStatus, emailStatus },
+      });
     }
 
     const parsed = rescheduleAppointmentSchema.safeParse(body);
@@ -95,8 +106,17 @@ export async function PATCH(req: NextRequest) {
       );
     }
     const res = await rescheduleAppointment({ businessId, ...parsed.data });
-    if (res.error) return NextResponse.json({ error: res.error }, { status: 409 });
-    return NextResponse.json({ appointment: res.appointment });
+    if (res.error || !res.appointment) {
+      return NextResponse.json({ error: res.error ?? "Conflict" }, { status: 409 });
+    }
+    const [calendarStatus, emailStatus] = await Promise.all([
+      updateGoogleCalendarEvent(res.appointment),
+      sendRescheduleEmail(res.appointment),
+    ]);
+    return NextResponse.json({
+      appointment: res.appointment,
+      integrations: { calendarStatus, emailStatus },
+    });
   } catch (err) {
     console.error("Update appointment error:", err);
     return NextResponse.json({ error: "Failed to update appointment" }, { status: 500 });

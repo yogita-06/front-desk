@@ -206,7 +206,11 @@ export async function runReceptionistTurn(params: {
 
   const services = await getServicesForBusiness(business.id);
   const knowledgeBase = await getKnowledgeBaseForBusiness(business.id);
-  const modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const configuredModel = process.env.GEMINI_MODEL;
+  const modelName =
+    !configuredModel || configuredModel === "gemini-2.5-flash"
+      ? "gemini-3.5-flash-lite"
+      : configuredModel;
   const toolsExecuted: string[] = [];
   const uiHints: ReceptionistResult["uiHints"] = {};
 
@@ -273,11 +277,16 @@ Rules you MUST follow:
       };
     }
 
-    // Append model's tool call turn
-    contents.push({
-      role: "model",
-      parts: functionCalls.map((fc) => ({ functionCall: fc })),
-    });
+    // Append model's exact candidate content (preserves thoughtSignature for Gemini 3.x models)
+    const modelContent = response.candidates?.[0]?.content;
+    if (modelContent) {
+      contents.push(modelContent as { role: "model"; parts: Array<Record<string, unknown>> });
+    } else {
+      contents.push({
+        role: "model",
+        parts: functionCalls.map((fc) => ({ functionCall: fc })),
+      });
+    }
 
     // Execute each tool call safely with Zod validation
     const toolResponseParts: Array<Record<string, unknown>> = [];

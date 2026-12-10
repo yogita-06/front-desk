@@ -1,18 +1,22 @@
-# Demo Presentation Script (5-Minute Client Walkthrough)
+# Three-Minute Client Demonstration Script
 
-1. **Hero & Positioning (30s)**
-   - Open `/` and highlight the 3D AI orb, clear value proposition, and dark/light mode polish.
-2. **Live Customer Journey (90s)**
-   - Scroll to **Live Demo** (`#live-demo`).
-   - Click `"I need someone to repair my AC"` or select **AC Repair & Diagnostics**.
-   - Pick tomorrow's date, select an open arrival window, enter fictional contact details, and click **Confirm & Book Appointment**.
-   - Point out the generated confirmation code (`HS-...`) and explain that double-booking is prevented at the database level.
-3. **Business Owner Admin Dashboard (90s)**
-   - Navigate to `/dashboard`.
-   - Show KPI metrics updated from the booking, switch to **Leads CRM** (List & Kanban + CSV export), **Appointments**, and **AI Conversations** transcript.
-   - Open **Knowledge Base**, add a new rule, and explain that it updates the AI receptionist immediately without code deploys.
-4. **Embeddable Widget & Voice AI (45s)**
-   - Open **Integrations & Embed** to copy the one-line `<script>` snippet and preview `/embed/comfortpro-home-services`.
-   - Open `/voice` to demonstrate the browser-based Voice AI orb and live transcription, noting that PSTN phone lines (Vapi/Retell/Twilio) are modularly ready when needed.
-5. **Security & Deployment (15s)**
-   - Summarize Supabase RLS isolation, Zod server validation, and free-tier-first hosting.
+## 0:00–0:35 — Positioning & Hero Experience
+- Open `/` on desktop (and toggle Light/Dark mode or mobile view).
+- Highlight the headline *"Your Front Desk. Powered by AI. Available 24/7."* and the interactive 3D AI receptionist orb.
+- Briefly summarize the problem solved: missed calls, slow responses, and manual scheduling errors.
+
+## 0:35–1:40 — Live Customer Journey (No Login Required)
+- Scroll to **Live Demo** (`#live-demo`).
+- Click **"Check availability for tomorrow"** (or type *"What is your diagnostic fee for AC repair and do you cover 78704?"*).
+- Point out that Gemini executes real server-validated tools against Neon PostgreSQL—never inventing prices or availability.
+- Click an open arrival slot, enter fictional contact details, and click **Confirm & Book Appointment** to generate a real `HS-` confirmation code.
+
+## 1:40–2:30 — Business Owner Admin Dashboard (`/dashboard`)
+- Open `/dashboard` and show live KPI metrics and Recharts pipeline charts.
+- Switch to **Leads CRM** (List + Kanban + CSV Export) and **Appointments** (showing the newly booked appointment).
+- Open **Knowledge Base**, explain that adding a rule updates the AI receptionist on the very next message with zero code changes.
+
+## 2:30–3:00 — Embeddable Widget, Voice AI & Security Close
+- Open **Integrations & Embed** to show the one-line `<script>` embed snippet and honest integration connection statuses.
+- Open `/voice` to preview browser-based Voice AI and live transcription (distinguishing browser Web Speech from optional Vapi/Retell/Twilio PSTN telephony).
+- Close by noting multi-tenant PostgreSQL RLS isolation, least-privilege runtime DB role (`homeserve_app`), and free-tier-first deployment on Netlify.

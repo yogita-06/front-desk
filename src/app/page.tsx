@@ -13,7 +13,7 @@ import { FloatingChatWidget } from "@/components/chat/FloatingChatWidget";
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col overflow-x-hidden">
       <Navbar />
       <main className="flex-1">
         <HeroSection />
