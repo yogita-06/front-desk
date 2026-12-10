@@ -91,6 +91,11 @@ export function DashboardClient() {
   const [apptView, setApptView] = useState<"all" | "confirmed" | "completed" | "cancelled">("all");
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
+  const [calendarList, setCalendarList] = useState<
+    Array<{ id: string; summary: string; primary: boolean; accessRole: string }>
+  >([]);
+  const [selectedCalendarId, setSelectedCalendarId] = useState<string>("primary");
+  const [calendarActionMsg, setCalendarActionMsg] = useState<string | null>(null);
 
   // Manual Appointment form
   const [newAppt, setNewAppt] = useState({
@@ -983,28 +988,145 @@ export function DashboardClient() {
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {data.integrations.map((intg) => (
-                      <div
-                        key={intg.id}
-                        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1021] p-5 space-y-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-sm capitalize">
-                            {intg.provider.replace("_", " ")}
-                          </span>
-                          <Badge
-                            variant={
-                              intg.status === "connected" ? "success" : "neutral"
-                            }
-                          >
-                            {intg.status === "connected" ? "Connected" : "Not Connected"}
-                          </Badge>
+                    {data.integrations.map((intg) => {
+                      const isGoogle = intg.provider === "google_calendar";
+                      const isDemoBiz = Boolean(data.business.is_demo);
+                      return (
+                        <div
+                          key={intg.id}
+                          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1021] p-5 space-y-3"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold text-sm capitalize">
+                              {intg.provider.replace("_", " ")}
+                            </span>
+                            <Badge
+                              variant={
+                                isGoogle && isDemoBiz
+                                  ? "neutral"
+                                  : intg.status === "connected"
+                                    ? "success"
+                                    : "neutral"
+                              }
+                            >
+                              {isGoogle && isDemoBiz
+                                ? "Disabled on Demo"
+                                : intg.status === "connected"
+                                  ? "Connected"
+                                  : "Not Connected"}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            {isGoogle && isDemoBiz
+                              ? "External calendar OAuth is disabled on the public demo business for security."
+                              : String(intg.config?.note ?? "Optional integration")}
+                          </p>
+
+                          {isGoogle && !isDemoBiz && (
+                            <div className="pt-2 space-y-2 border-t border-slate-100 dark:border-slate-800">
+                              {intg.status !== "connected" ? (
+                                <a
+                                  href={`/api/integrations/google-calendar/connect?businessId=${encodeURIComponent(
+                                    data.business.id
+                                  )}`}
+                                  className="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                                >
+                                  Connect Google Calendar
+                                </a>
+                              ) : (
+                                <>
+                                  <div className="space-y-1">
+                                    <label className="text-[11px] font-medium text-slate-500">
+                                      Target Calendar
+                                    </label>
+                                    <div className="flex gap-2">
+                                      <select
+                                        value={
+                                          String(intg.config?.calendarId ?? selectedCalendarId)
+                                        }
+                                        onChange={async (e) => {
+                                          const calId = e.target.value;
+                                          const summary =
+                                            calendarList.find((c) => c.id === calId)?.summary;
+                                          setSelectedCalendarId(calId);
+                                          await fetch("/api/integrations/google-calendar", {
+                                            method: "PATCH",
+                                            headers: { "Content-Type": "application/json" },
+                                            body: JSON.stringify({
+                                              businessId: data.business.id,
+                                              calendarId: calId,
+                                              calendarSummary: summary,
+                                            }),
+                                          });
+                                          setCalendarActionMsg("Target calendar updated.");
+                                          await loadDashboard();
+                                        }}
+                                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 text-xs"
+                                      >
+                                        <option value="primary">Primary Calendar</option>
+                                        {calendarList.map((cal) => (
+                                          <option key={cal.id} value={cal.id}>
+                                            {cal.summary} {cal.primary ? "(Primary)" : ""}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={async () => {
+                                          const res = await fetch(
+                                            `/api/integrations/google-calendar?businessId=${encodeURIComponent(
+                                              data.business.id
+                                            )}`
+                                          );
+                                          const json = await res.json();
+                                          if (Array.isArray(json.calendars)) {
+                                            setCalendarList(json.calendars);
+                                            if (json.selectedCalendarId) {
+                                              setSelectedCalendarId(json.selectedCalendarId);
+                                            }
+                                            setCalendarActionMsg(
+                                              `Loaded ${json.calendars.length} writable calendars.`
+                                            );
+                                          }
+                                        }}
+                                      >
+                                        Load
+                                      </Button>
+                                    </div>
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="w-full text-rose-600"
+                                    onClick={async () => {
+                                      await fetch(
+                                        `/api/integrations/google-calendar?businessId=${encodeURIComponent(
+                                          data.business.id
+                                        )}`,
+                                        { method: "DELETE" }
+                                      );
+                                      setCalendarList([]);
+                                      setCalendarActionMsg("Calendar disconnected.");
+                                      await loadDashboard();
+                                    }}
+                                  >
+                                    Disconnect Calendar
+                                  </Button>
+                                </>
+                              )}
+                              {calendarActionMsg && (
+                                <p className="text-[11px] text-emerald-600">
+                                  {calendarActionMsg}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <p className="text-xs text-slate-500">
-                          {String(intg.config?.note ?? "Optional integration")}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

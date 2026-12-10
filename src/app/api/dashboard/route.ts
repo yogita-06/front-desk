@@ -1,4 +1,8 @@
+import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
+import { getDb, isDatabaseConfigured } from "@/db";
+import * as schema from "@/db/schema";
+import { getSessionUser } from "@/lib/auth/session";
 import {
   DEMO_BUSINESS_ID,
   getAppointments,
@@ -17,9 +21,31 @@ import {
 import { authorizeBusinessAccess } from "@/lib/security/auth-guard";
 import { businessSettingsSchema } from "@/lib/validation/schemas";
 
+async function resolveDefaultBusinessId(): Promise<string> {
+  if (!isDatabaseConfigured()) return DEMO_BUSINESS_ID;
+  const session = await getSessionUser();
+  if (!session) return DEMO_BUSINESS_ID;
+  const db = getDb();
+  const rows = await db
+    .select({
+      businessId: schema.businessMembers.businessId,
+      isDemo: schema.businesses.isDemo,
+    })
+    .from(schema.businessMembers)
+    .innerJoin(
+      schema.businesses,
+      eq(schema.businesses.id, schema.businessMembers.businessId)
+    )
+    .where(eq(schema.businessMembers.userId, session.userId));
+  if (rows.length === 0) return DEMO_BUSINESS_ID;
+  const nonDemo = rows.find((r) => !r.isDemo);
+  return nonDemo ? nonDemo.businessId : rows[0].businessId;
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
+  const businessId =
+    searchParams.get("businessId") ?? (await resolveDefaultBusinessId());
 
   const auth = await authorizeBusinessAccess(businessId);
   if (!auth.authorized) {

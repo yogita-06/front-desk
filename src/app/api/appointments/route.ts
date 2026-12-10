@@ -16,6 +16,7 @@ import {
   sendCancellationEmail,
   sendRescheduleEmail,
 } from "@/lib/integrations/email";
+import { authorizeBusinessAccess } from "@/lib/security/auth-guard";
 import {
   bookAppointmentSchema,
   cancelAppointmentSchema,
@@ -25,6 +26,10 @@ import {
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
+  const auth = await authorizeBusinessAccess(businessId);
+  if (!auth.authorized) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const appointments = await getAppointments(businessId);
   return NextResponse.json({ appointments });
 }
@@ -75,6 +80,11 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const action = body.action as "reschedule" | "cancel" | undefined;
     const businessId = (body.businessId as string | undefined) ?? DEMO_BUSINESS_ID;
+
+    const auth = await authorizeBusinessAccess(businessId);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
     if (action === "cancel") {
       const parsed = cancelAppointmentSchema.safeParse(body);

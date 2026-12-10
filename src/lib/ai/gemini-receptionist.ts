@@ -17,6 +17,11 @@ import {
   humanSupportSchema,
   rescheduleAppointmentSchema,
 } from "@/lib/validation/schemas";
+import {
+  deleteGoogleCalendarEvent,
+  syncAppointmentToGoogleCalendar,
+  updateGoogleCalendarEvent,
+} from "@/lib/integrations/google-calendar";
 import type { Appointment, Service, TimeSlot } from "@/types/domain";
 
 export interface ReceptionistResult {
@@ -351,6 +356,7 @@ Rules you MUST follow:
               ...parsed.data,
             });
             if (booked.appointment) {
+              await syncAppointmentToGoogleCalendar(booked.appointment);
               uiHints.bookedAppointment = booked.appointment;
               result = {
                 success: true,
@@ -370,6 +376,9 @@ Rules you MUST follow:
               businessId: business.id,
               ...parsed.data,
             });
+            if (resched.appointment) {
+              await updateGoogleCalendarEvent(resched.appointment);
+            }
             result = resched.appointment
               ? { success: true, appointment: resched.appointment }
               : { success: false, error: resched.error };
@@ -383,6 +392,9 @@ Rules you MUST follow:
               businessId: business.id,
               ...parsed.data,
             });
+            if (cancelled.appointment) {
+              await deleteGoogleCalendarEvent(cancelled.appointment);
+            }
             result = cancelled.appointment
               ? { success: true, appointment: cancelled.appointment }
               : { success: false, error: cancelled.error };

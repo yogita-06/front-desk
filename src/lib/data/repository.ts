@@ -1010,14 +1010,20 @@ export async function getIntegrations(businessId: string): Promise<IntegrationIt
       .select()
       .from(schema.integrations)
       .where(eq(schema.integrations.businessId, businessId));
-    return rows.map((r) => ({
-      id: r.id,
-      business_id: r.businessId,
-      provider: r.provider as IntegrationItem["provider"],
-      status: r.status as IntegrationItem["status"],
-      config: (r.config as Record<string, unknown>) ?? {},
-      last_synced_at: r.lastSyncedAt ? r.lastSyncedAt.toISOString() : null,
-    }));
+    return rows.map((r) => {
+      const rawCfg = (r.config as Record<string, unknown>) ?? {};
+      const { access_token: _a, refresh_token: _r, ...safeCfg } = rawCfg;
+      void _a;
+      void _r;
+      return {
+        id: r.id,
+        business_id: r.businessId,
+        provider: r.provider as IntegrationItem["provider"],
+        status: r.status as IntegrationItem["status"],
+        config: safeCfg,
+        last_synced_at: r.lastSyncedAt ? r.lastSyncedAt.toISOString() : null,
+      };
+    });
   }
   return getDemoDatabase().integrations.filter((i) => i.business_id === businessId);
 }

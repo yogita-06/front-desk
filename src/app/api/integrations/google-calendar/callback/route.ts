@@ -1,59 +1,68 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, isDatabaseConfigured } from "@/db";
-import * as schema from "@/db/schema";
-import { DEMO_BUSINESS_ID } from "@/lib/data/demo-store";
-import { exchangeGoogleCodeForTokens } from "@/lib/integrations/google-calendar";
+import {
+  exchangeGoogleCodeForTokens,
+  saveEncryptedGoogleTokens,
+} from "@/lib/integrations/google-calendar";
+import { authorizeNonDemoOwnerOrAdmin } from "@/lib/security/auth-guard";
+import { verifyOAuthState } from "@/lib/security/crypto";
+import { OAUTH_STATE_COOKIE } from "../connect/route";
+
+// Single-use nonce replay guard for the current server instance
+const usedOAuthNonces = new Set<string>();
+
+function redirectWithError(req: NextRequest, errorCode: string) {
+  const res = NextResponse.redirect(
+    new URL(`/dashboard?calendar_error=${encodeURIComponent(errorCode)}`, req.url)
+  );
+  res.cookies.delete(OAUTH_STATE_COOKIE);
+  return res;
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
-  const businessId = searchParams.get("state") ?? DEMO_BUSINESS_ID;
+  const rawState = searchParams.get("state");
+  const cookieState = req.cookies.get(OAUTH_STATE_COOKIE)?.value;
 
-  if (!code) {
-    return NextResponse.redirect(
-      new URL("/dashboard?calendar_error=missing_code", req.url)
-    );
+  if (!code || !rawState || !cookieState) {
+    return redirectWithError(req, "missing_code_or_state");
+  }
+
+  if (rawState !== cookieState) {
+    return redirectWithError(req, "state_mismatch");
+  }
+
+  const verifiedState = await verifyOAuthState(rawState);
+  if (!verifiedState) {
+    return redirectWithError(req, "invalid_or_expired_state");
+  }
+
+  if (usedOAuthNonces.has(verifiedState.nonce)) {
+    return redirectWithError(req, "replayed_state");
+  }
+  usedOAuthNonces.add(verifiedState.nonce);
+
+  const auth = await authorizeNonDemoOwnerOrAdmin(verifiedState.businessId);
+  if (!auth.authorized || auth.userId !== verifiedState.userId) {
+    return redirectWithError(req, "unauthorized_business_access");
   }
 
   try {
     const tokens = await exchangeGoogleCodeForTokens(code);
-    if (isDatabaseConfigured()) {
-      const db = getDb();
-      await db
-        .insert(schema.integrations)
-        .values({
-          businessId,
-          provider: "google_calendar",
-          status: "connected",
-          config: {
-            calendarId: "primary",
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-          },
-          lastSyncedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: [schema.integrations.businessId, schema.integrations.provider],
-          set: {
-            status: "connected",
-            config: {
-              calendarId: "primary",
-              access_token: tokens.access_token,
-              refresh_token: tokens.refresh_token,
-              expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-            },
-            lastSyncedAt: new Date(),
-          },
-        });
-    }
-    return NextResponse.redirect(
+    await saveEncryptedGoogleTokens({
+      businessId: verifiedState.businessId,
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+      expiresIn: tokens.expires_in,
+    });
+
+    const res = NextResponse.redirect(
       new URL("/dashboard?calendar_connected=1", req.url)
     );
+    res.cookies.delete(OAUTH_STATE_COOKIE);
+    return res;
   } catch (err) {
     console.error("Google Calendar callback error:", err);
-    return NextResponse.redirect(
-      new URL("/dashboard?calendar_error=oauth_failed", req.url)
-    );
+    return redirectWithError(req, "oauth_failed");
   }
 }

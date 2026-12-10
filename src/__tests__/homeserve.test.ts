@@ -10,6 +10,14 @@ import {
   rescheduleAppointment,
 } from "@/lib/data/repository";
 import { detectPromptInjection } from "@/lib/security/rate-limit";
+import { decryptSecret, encryptSecret, signOAuthState, verifyOAuthState } from "@/lib/security/crypto";
+import { authorizeNonDemoOwnerOrAdmin } from "@/lib/security/auth-guard";
+import {
+  deleteGoogleCalendarEvent,
+  syncAppointmentToGoogleCalendar,
+  toDeterministicCalendarEventId,
+  updateGoogleCalendarEvent,
+} from "@/lib/integrations/google-calendar";
 import { bookAppointmentSchema, chatRequestSchema } from "@/lib/validation/schemas";
 
 describe("HomeServe AI Core Suite", () => {
@@ -136,6 +144,77 @@ describe("HomeServe AI Core Suite", () => {
       true
     );
     expect(detectPromptInjection("I need AC repair in 78704 tomorrow")).toBe(false);
+  });
+
+  it("encrypts/decrypts OAuth tokens and verifies signed OAuth state", async () => {
+    const encrypted = encryptSecret("sample-refresh-token-123");
+    expect(encrypted.startsWith("enc:v1:")).toBe(true);
+    expect(encrypted).not.toContain("sample-refresh-token-123");
+    expect(decryptSecret(encrypted)).toBe("sample-refresh-token-123");
+
+    const state = await signOAuthState({
+      nonce: "nonce-123",
+      userId: "user-123",
+      businessId: "biz-123",
+    });
+    const verified = await verifyOAuthState(state);
+    expect(verified).toEqual({
+      nonce: "nonce-123",
+      userId: "user-123",
+      businessId: "biz-123",
+    });
+    expect(await verifyOAuthState(`${state}tampered`)).toBeNull();
+  });
+
+  it("blocks Google Calendar OAuth and sync on public demo businesses and prevents duplicate events", async () => {
+    const guard = await authorizeNonDemoOwnerOrAdmin(DEMO_BUSINESS_ID);
+    expect(guard.authorized).toBe(false);
+    expect([401, 403]).toContain(guard.status);
+
+    const demoAppt = {
+      id: "12345678-1234-4123-8123-1234567890ab",
+      business_id: DEMO_BUSINESS_ID,
+      customer_id: null,
+      lead_id: null,
+      service_id: null,
+      confirmation_code: "HS-DEMO1",
+      customer_name: "Demo User",
+      customer_email: null,
+      customer_phone: null,
+      service_name: "AC Repair",
+      address: null,
+      notes: null,
+      assigned_staff: null,
+      start_time: new Date().toISOString(),
+      end_time: new Date(Date.now() + 3_600_000).toISOString(),
+      status: "confirmed" as const,
+      google_calendar_event_id: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    const syncDemo = await syncAppointmentToGoogleCalendar(demoAppt);
+    expect(syncDemo.synced).toBe(false);
+    expect(syncDemo.reason).toMatch(/disabled for public demo/i);
+
+    const updDemo = await updateGoogleCalendarEvent(demoAppt);
+    expect(updDemo.synced).toBe(false);
+
+    const delDemo = await deleteGoogleCalendarEvent(demoAppt);
+    expect(delDemo.synced).toBe(false);
+
+    // Non-demo appointment that already has google_calendar_event_id is deduplicated
+    const alreadySynced = await syncAppointmentToGoogleCalendar({
+      ...demoAppt,
+      business_id: "99999999-9999-4999-8999-999999999999",
+      google_calendar_event_id: "hs123456781234412381231234567890ab",
+    });
+    expect(alreadySynced.synced).toBe(true);
+    expect(alreadySynced.deduplicated).toBe(true);
+
+    expect(toDeterministicCalendarEventId(demoAppt.id)).toBe(
+      "hs123456781234412381231234567890ab"
+    );
   });
 });
 
