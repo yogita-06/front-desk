@@ -152,6 +152,43 @@ test.describe("HomeServe AI — Full Browser E2E Suite", () => {
       .fill("demo@comfortpro-demo.example.com");
     await page.getByPlaceholder("••••••••").fill("ComfortProDemo!2026");
     await page.locator("form").getByRole("button", { name: "Sign In" }).click();
-    await page.waitForURL("**/dashboard", { timeout: 15_000 });
+    await page.waitForURL("**/dashboard**", { timeout: 15_000 });
+  });
+
+  test("Non-demo owner login loads HomeServe Test Business, Account Menu, and Connect Google Calendar", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await page
+      .getByPlaceholder("demo@comfortpro-demo.example.com")
+      .fill("test-owner@homeserve-demo.local");
+    await page.getByPlaceholder("••••••••").fill("HS-6694961fa1408acd!26");
+    await page.locator("form").getByRole("button", { name: "Sign In" }).click();
+    await page.waitForURL("**/dashboard**", { timeout: 15_000 });
+
+    await expect(page.getByText("Authenticated Business Session")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByText("HomeServe Test Business").first()).toBeVisible();
+    await expect(page.getByText("ComfortPro Demo")).toHaveCount(0);
+
+    // Account menu & Sign Out visible
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await expect(page.getByText("test-owner@homeserve-demo.local")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign Out" })).toBeVisible();
+    await page.getByRole("button", { name: "Account menu" }).click();
+
+    // Integrations & Embed -> Connect Google Calendar visible
+    await page.getByRole("button", { name: /Integrations & Embed/i }).click();
+    const connectLink = page.getByRole("link", { name: /Connect Google Calendar/i });
+    await expect(connectLink).toBeVisible();
+    const href = await connectLink.getAttribute("href");
+    expect(href).toContain("/api/integrations/google-calendar/connect?businessId=");
+
+    // Sign out
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("button", { name: "Sign Out" }).click();
+    await page.waitForURL("**/login", { timeout: 15_000 });
   });
 });

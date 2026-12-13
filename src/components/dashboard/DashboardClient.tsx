@@ -26,6 +26,11 @@ import {
   Sun,
   Trash2,
   Users,
+  Building2,
+  ChevronDown,
+  LogIn,
+  LogOut,
+  UserCheck,
 } from "lucide-react";
 import { OverviewCharts } from "@/components/dashboard/OverviewCharts";
 import { useTheme } from "@/components/theme-provider";
@@ -57,6 +62,14 @@ type TabId =
   | "settings";
 
 interface DashboardData {
+  user?: { userId: string; email: string; fullName: string } | null;
+  availableBusinesses?: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    is_demo: boolean;
+    role: string;
+  }>;
   business: Business;
   metrics: DashboardMetrics;
   leads: Lead[];
@@ -84,6 +97,13 @@ export function DashboardClient() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(() => {
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("businessId");
+    }
+    return null;
+  });
 
   // Filters & view states
   const [leadView, setLeadView] = useState<"list" | "kanban">("list");
@@ -130,36 +150,46 @@ export function DashboardClient() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/dashboard");
-      const json = (await res.json()) as DashboardData;
-      setData(json);
-      if (json.business) {
-        setSettingsForm({
-          name: json.business.name,
-          aiReceptionistName: json.business.ai_receptionist_name,
-          aiTone: json.business.ai_tone,
-          brandColor: json.business.brand_color,
-          widgetGreeting: json.business.widget_greeting,
-          customInstructions: json.business.custom_instructions ?? "",
-          cancellationPolicy: json.business.cancellation_policy ?? "",
-          bookingBufferMinutes: json.business.booking_buffer_minutes,
-        });
+  const loadDashboard = useCallback(
+    async (overrideBizId?: string | null) => {
+      setLoading(true);
+      try {
+        const targetId = overrideBizId !== undefined ? overrideBizId : selectedBusinessId;
+        const url = targetId
+          ? `/api/dashboard?businessId=${encodeURIComponent(targetId)}`
+          : "/api/dashboard";
+        const res = await fetch(url);
+        const json = (await res.json()) as DashboardData;
+        setData(json);
+        if (json.business) {
+          setSettingsForm({
+            name: json.business.name,
+            aiReceptionistName: json.business.ai_receptionist_name,
+            aiTone: json.business.ai_tone,
+            brandColor: json.business.brand_color,
+            widgetGreeting: json.business.widget_greeting,
+            customInstructions: json.business.custom_instructions ?? "",
+            cancellationPolicy: json.business.cancellation_policy ?? "",
+            bookingBufferMinutes: json.business.booking_buffer_minutes,
+          });
+        }
+        if (json.conversations?.length > 0 && !selectedConvId) {
+          setSelectedConvId(json.conversations[0].id);
+        }
+      } finally {
+        setLoading(false);
       }
-      if (json.conversations?.length > 0 && !selectedConvId) {
-        setSelectedConvId(json.conversations[0].id);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedConvId]);
+    },
+    [selectedConvId, selectedBusinessId]
+  );
 
   useEffect(() => {
     let active = true;
     const tomorrow = new Date(Date.now() + 86_400_000).toISOString().split("T")[0];
-    fetch("/api/dashboard")
+    const url = selectedBusinessId
+      ? `/api/dashboard?businessId=${encodeURIComponent(selectedBusinessId)}`
+      : "/api/dashboard";
+    fetch(url)
       .then((res) => res.json() as Promise<DashboardData>)
       .then((json) => {
         if (!active) return;
@@ -187,7 +217,7 @@ export function DashboardClient() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [selectedBusinessId]);
 
   const filteredLeads = useMemo(() => {
     if (!data) return [];
@@ -211,7 +241,7 @@ export function DashboardClient() {
     await fetch("/api/leads", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId, status }),
+      body: JSON.stringify({ businessId: data?.business?.id, leadId, status }),
     });
     await loadDashboard();
   };
@@ -224,6 +254,7 @@ export function DashboardClient() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        businessId: data?.business?.id,
         customerName: newAppt.customerName,
         customerPhone: newAppt.customerPhone,
         customerEmail: newAppt.customerEmail,
@@ -248,6 +279,7 @@ export function DashboardClient() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        businessId: data?.business?.id,
         action: "cancel",
         appointmentId,
         reason: "Cancelled by business admin",
@@ -263,14 +295,17 @@ export function DashboardClient() {
     await fetch("/api/knowledge-base", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...newKb, isActive: true }),
+      body: JSON.stringify({ businessId: data?.business?.id, ...newKb, isActive: true }),
     });
     setNewKb({ category: "faq", title: "", content: "" });
     await loadDashboard();
   };
 
   const handleDeleteKb = async (id: string) => {
-    await fetch(`/api/knowledge-base?id=${encodeURIComponent(id)}`, {
+    const bizQuery = data?.business?.id
+      ? `&businessId=${encodeURIComponent(data.business.id)}`
+      : "";
+    await fetch(`/api/knowledge-base?id=${encodeURIComponent(id)}${bizQuery}`, {
       method: "DELETE",
     });
     await loadDashboard();
@@ -284,7 +319,7 @@ export function DashboardClient() {
       await fetch("/api/dashboard", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settingsForm),
+        body: JSON.stringify({ businessId: data?.business?.id, ...settingsForm }),
       });
       setSettingsSaved(true);
       await loadDashboard();
@@ -368,15 +403,26 @@ export function DashboardClient() {
           })}
         </nav>
 
-        {sidebarOpen && (
-          <div className="p-3 m-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-1">
-            <div className="font-semibold text-amber-600 dark:text-amber-400">
-              Demo Mode Active
+        {sidebarOpen && data?.business && (
+          data.business.is_demo ? (
+            <div className="p-3 m-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-1">
+              <div className="font-semibold text-amber-600 dark:text-amber-400">
+                Demo Mode Active
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Viewing seeded data for {data.business.name}.
+              </p>
             </div>
-            <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              Viewing seeded data for ComfortPro Home Services.
-            </p>
-          </div>
+          ) : (
+            <div className="p-3 m-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs space-y-1">
+              <div className="font-semibold text-emerald-600 dark:text-emerald-400">
+                Authenticated Business Session
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Managing {data.business.name}.
+              </p>
+            </div>
+          )
         )}
       </aside>
 
@@ -388,18 +434,22 @@ export function DashboardClient() {
             <h1 className="text-base sm:text-lg font-semibold capitalize">
               {navItems.find((n) => n.id === activeTab)?.label}
             </h1>
-            {data?.business?.is_demo && (
+            {data?.business?.is_demo ? (
               <Badge variant="violet" className="hidden sm:inline-flex">
                 ComfortPro Demo
               </Badge>
-            )}
+            ) : data?.business ? (
+              <Badge variant="success" className="hidden sm:inline-flex">
+                {data.business.name}
+              </Badge>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2 relative">
             <Button
               variant="ghost"
               size="icon"
-              onClick={loadDashboard}
+              onClick={() => loadDashboard()}
               title="Refresh data"
             >
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
@@ -447,6 +497,89 @@ export function DashboardClient() {
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* Account Menu */}
+            {data?.user ? (
+              <div className="relative">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowAccountMenu((m) => !m)}
+                  className="gap-1.5 text-xs"
+                  aria-label="Account menu"
+                >
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-500" />
+                  <span className="hidden sm:inline max-w-[140px] truncate">
+                    {data.user.fullName || data.user.email}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                </Button>
+
+                {showAccountMenu && (
+                  <div className="absolute right-0 top-11 w-64 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1021] p-3 shadow-2xl space-y-3 z-50">
+                    <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+                      <div className="text-xs font-semibold truncate">
+                        {data.user.fullName || "Business Owner"}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {data.user.email}
+                      </div>
+                    </div>
+
+                    {(data.availableBusinesses?.length ?? 0) > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+                          Switch Business
+                        </div>
+                        {data.availableBusinesses!.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={async () => {
+                              setShowAccountMenu(false);
+                              setSelectedBusinessId(b.id);
+                              window.history.replaceState(null, "", `/dashboard?businessId=${encodeURIComponent(b.id)}`);
+                              await loadDashboard(b.id);
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-left hover:bg-slate-100 dark:hover:bg-slate-800/60",
+                              data.business?.id === b.id && "bg-blue-600/10 text-blue-600 dark:text-blue-400 font-medium"
+                            )}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <Building2 className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{b.name}</span>
+                            </span>
+                            <span className="text-[10px] opacity-70">{b.role}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full justify-start gap-2 text-rose-600"
+                      onClick={async () => {
+                        await fetch("/api/auth/logout", { method: "POST" });
+                        window.location.href = "/login";
+                      }}
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign Out
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Link href="/login">
+                <Button variant="outline" size="sm" className="gap-1.5 text-xs">
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign In
+                </Button>
+              </Link>
             )}
           </div>
         </header>

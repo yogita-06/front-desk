@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, isDatabaseConfigured } from "@/db";
+import { getDb, isDatabaseConfigured, withDbUserContext } from "@/db";
 import * as schema from "@/db/schema";
 import { getSessionUser } from "@/lib/auth/session";
 import {
@@ -43,64 +43,98 @@ async function resolveDefaultBusinessId(): Promise<string> {
 }
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const businessId =
-    searchParams.get("businessId") ?? (await resolveDefaultBusinessId());
+  const sessionUser = await getSessionUser();
+  return await withDbUserContext(sessionUser?.userId, async () => {
+    const { searchParams } = new URL(req.url);
+    const businessId =
+      searchParams.get("businessId") ?? (await resolveDefaultBusinessId());
 
-  const auth = await authorizeBusinessAccess(businessId);
-  if (!auth.authorized) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+    const auth = await authorizeBusinessAccess(businessId);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-  const [
-    business,
-    metrics,
-    leads,
-    appointments,
-    conversations,
-    knowledgeBase,
-    notifications,
-    integrations,
-    followUps,
-    services,
-    businessHours,
-  ] = await Promise.all([
-    getBusinessBySlugOrId(businessId),
-    getDashboardMetrics(businessId),
-    getLeads(businessId),
-    getAppointments(businessId),
-    getConversations(businessId),
-    getKnowledgeBaseForBusiness(businessId),
-    getNotifications(businessId),
-    getIntegrations(businessId),
-    getFollowUps(businessId),
-    getServicesForBusiness(businessId),
-    getBusinessHours(businessId),
-  ]);
+    let availableBusinesses: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      is_demo: boolean;
+      role: string;
+    }> = [];
 
-  return NextResponse.json({
-    business,
-    metrics,
-    leads,
-    appointments,
-    conversations,
-    knowledgeBase,
-    notifications,
-    integrations,
-    followUps,
-    services,
-    businessHours,
+    if (isDatabaseConfigured() && sessionUser) {
+      const db = getDb();
+      const rows = await db
+        .select({
+          id: schema.businesses.id,
+          name: schema.businesses.name,
+          slug: schema.businesses.slug,
+          is_demo: schema.businesses.isDemo,
+          role: schema.businessMembers.role,
+        })
+        .from(schema.businessMembers)
+        .innerJoin(
+          schema.businesses,
+          eq(schema.businesses.id, schema.businessMembers.businessId)
+        )
+        .where(eq(schema.businessMembers.userId, sessionUser.userId));
+      availableBusinesses = rows;
+    }
+
+    const [
+      business,
+      metrics,
+      leads,
+      appointments,
+      conversations,
+      knowledgeBase,
+      notifications,
+      integrations,
+      followUps,
+      services,
+      businessHours,
+    ] = await Promise.all([
+      getBusinessBySlugOrId(businessId),
+      getDashboardMetrics(businessId),
+      getLeads(businessId),
+      getAppointments(businessId),
+      getConversations(businessId),
+      getKnowledgeBaseForBusiness(businessId),
+      getNotifications(businessId),
+      getIntegrations(businessId),
+      getFollowUps(businessId),
+      getServicesForBusiness(businessId),
+      getBusinessHours(businessId),
+    ]);
+
+    return NextResponse.json({
+      user: sessionUser,
+      availableBusinesses,
+      business,
+      metrics,
+      leads,
+      appointments,
+      conversations,
+      knowledgeBase,
+      notifications,
+      integrations,
+      followUps,
+      services,
+      businessHours,
+    });
   });
 }
 
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json();
-    const businessId = (body.businessId as string | undefined) ?? DEMO_BUSINESS_ID;
-    const auth = await authorizeBusinessAccess(businessId);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const sessionUser = await getSessionUser();
+    return await withDbUserContext(sessionUser?.userId, async () => {
+      const body = await req.json();
+      const businessId = (body.businessId as string | undefined) ?? DEMO_BUSINESS_ID;
+      const auth = await authorizeBusinessAccess(businessId);
+      if (!auth.authorized) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
 
     const parsed = businessSettingsSchema.safeParse(body);
     if (!parsed.success) {
@@ -133,9 +167,10 @@ export async function PATCH(req: NextRequest) {
         ? { booking_buffer_minutes: d.bookingBufferMinutes }
         : {}),
       ...(d.approvedDomains !== undefined ? { approved_domains: d.approvedDomains } : {}),
-    });
+      });
 
-    return NextResponse.json({ business: updated });
+      return NextResponse.json({ business: updated });
+    });
   } catch (err) {
     console.error("Dashboard PATCH error:", err);
     return NextResponse.json({ error: "Failed to update settings" }, { status: 500 });

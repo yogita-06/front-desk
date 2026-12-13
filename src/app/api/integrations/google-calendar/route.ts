@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { withDbUserContext } from "@/db";
+import { getSessionUser } from "@/lib/auth/session";
 import { DEMO_BUSINESS_ID } from "@/lib/data/demo-store";
 import {
   disconnectGoogleCalendar,
@@ -15,33 +17,12 @@ const selectCalendarSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
+  const session = await getSessionUser();
+  return await withDbUserContext(session?.userId, async () => {
+    const { searchParams } = new URL(req.url);
+    const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
 
-  const auth = await authorizeNonDemoOwnerOrAdmin(businessId);
-  if (!auth.authorized) {
-    return NextResponse.json(
-      { error: auth.error ?? "Unauthorized" },
-      { status: auth.status }
-    );
-  }
-
-  const result = await listGoogleCalendars(businessId);
-  return NextResponse.json(result);
-}
-
-export async function PATCH(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const parsed = selectCalendarSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid calendar selection", details: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
-
-    const auth = await authorizeNonDemoOwnerOrAdmin(parsed.data.businessId);
+    const auth = await authorizeNonDemoOwnerOrAdmin(businessId);
     if (!auth.authorized) {
       return NextResponse.json(
         { error: auth.error ?? "Unauthorized" },
@@ -49,12 +30,39 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const updated = await selectGoogleCalendar(
-      parsed.data.businessId,
-      parsed.data.calendarId,
-      parsed.data.calendarSummary
-    );
-    return NextResponse.json(updated);
+    const result = await listGoogleCalendars(businessId);
+    return NextResponse.json(result);
+  });
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    return await withDbUserContext(session?.userId, async () => {
+      const body = await req.json();
+      const parsed = selectCalendarSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: "Invalid calendar selection", details: parsed.error.flatten() },
+          { status: 400 }
+        );
+      }
+
+      const auth = await authorizeNonDemoOwnerOrAdmin(parsed.data.businessId);
+      if (!auth.authorized) {
+        return NextResponse.json(
+          { error: auth.error ?? "Unauthorized" },
+          { status: auth.status }
+        );
+      }
+
+      const updated = await selectGoogleCalendar(
+        parsed.data.businessId,
+        parsed.data.calendarId,
+        parsed.data.calendarSummary
+      );
+      return NextResponse.json(updated);
+    });
   } catch (err) {
     console.error("Select Google Calendar error:", err);
     return NextResponse.json({ error: "Failed to select calendar" }, { status: 500 });
@@ -62,17 +70,20 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
+  const session = await getSessionUser();
+  return await withDbUserContext(session?.userId, async () => {
+    const { searchParams } = new URL(req.url);
+    const businessId = searchParams.get("businessId") ?? DEMO_BUSINESS_ID;
 
-  const auth = await authorizeNonDemoOwnerOrAdmin(businessId);
-  if (!auth.authorized) {
-    return NextResponse.json(
-      { error: auth.error ?? "Unauthorized" },
-      { status: auth.status }
-    );
-  }
+    const auth = await authorizeNonDemoOwnerOrAdmin(businessId);
+    if (!auth.authorized) {
+      return NextResponse.json(
+        { error: auth.error ?? "Unauthorized" },
+        { status: auth.status }
+      );
+    }
 
-  const result = await disconnectGoogleCalendar(businessId);
-  return NextResponse.json(result);
+    const result = await disconnectGoogleCalendar(businessId);
+    return NextResponse.json(result);
+  });
 }

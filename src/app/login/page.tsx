@@ -42,7 +42,11 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/dashboard");
+      const targetBiz =
+        Array.isArray(json.businessIds) && json.businessIds.length > 0
+          ? `?businessId=${encodeURIComponent(json.businessIds[0])}`
+          : "";
+      router.push(`/dashboard${targetBiz}`);
       router.refresh();
     } catch {
       setError("Network error during authentication.");
