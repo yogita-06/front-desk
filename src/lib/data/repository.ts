@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb, getSqlClient, isDatabaseConfigured } from "@/db";
 import * as schema from "@/db/schema";
 import {
@@ -819,41 +819,48 @@ export async function getConversations(
       .orderBy(desc(schema.conversations.updatedAt))
       .limit(50);
 
-    return await Promise.all(
-      convs.map(async (c) => {
-        const msgs = await db
-          .select()
-          .from(schema.messages)
-          .where(eq(schema.messages.conversationId, c.id))
-          .orderBy(asc(schema.messages.createdAt));
-        return {
-          id: c.id,
-          business_id: c.businessId,
-          customer_id: c.customerId,
-          lead_id: c.leadId,
-          session_token: c.sessionToken,
-          channel: c.channel as Conversation["channel"],
-          intent: c.intent,
-          status: c.status as ConversationStatus,
-          handoff_requested: c.handoffRequested,
-          handoff_reason: c.handoffReason,
-          customer_name: c.customerName,
-          customer_email: c.customerEmail,
-          customer_phone: c.customerPhone,
-          created_at: c.createdAt.toISOString(),
-          updated_at: c.updatedAt.toISOString(),
-          messages: msgs.map((m) => ({
-            id: m.id,
-            conversation_id: m.conversationId,
-            business_id: m.businessId,
-            role: m.role as ChatMessage["role"],
-            content: m.content,
-            tool_calls: (m.toolCalls as Record<string, unknown>[] | null) ?? null,
-            created_at: m.createdAt.toISOString(),
-          })),
-        };
-      })
-    );
+    if (convs.length === 0) return [];
+
+    const convIds = convs.map((c) => c.id);
+    const allMsgs = await db
+      .select()
+      .from(schema.messages)
+      .where(inArray(schema.messages.conversationId, convIds))
+      .orderBy(asc(schema.messages.createdAt));
+
+    const msgsByConv = new Map<string, ChatMessage[]>();
+    for (const m of allMsgs) {
+      const list = msgsByConv.get(m.conversationId) ?? [];
+      list.push({
+        id: m.id,
+        conversation_id: m.conversationId,
+        business_id: m.businessId,
+        role: m.role as ChatMessage["role"],
+        content: m.content,
+        tool_calls: (m.toolCalls as Record<string, unknown>[] | null) ?? null,
+        created_at: m.createdAt.toISOString(),
+      });
+      msgsByConv.set(m.conversationId, list);
+    }
+
+    return convs.map((c) => ({
+      id: c.id,
+      business_id: c.businessId,
+      customer_id: c.customerId,
+      lead_id: c.leadId,
+      session_token: c.sessionToken,
+      channel: c.channel as Conversation["channel"],
+      intent: c.intent,
+      status: c.status as ConversationStatus,
+      handoff_requested: c.handoffRequested,
+      handoff_reason: c.handoffReason,
+      customer_name: c.customerName,
+      customer_email: c.customerEmail,
+      customer_phone: c.customerPhone,
+      created_at: c.createdAt.toISOString(),
+      updated_at: c.updatedAt.toISOString(),
+      messages: msgsByConv.get(c.id) ?? [],
+    }));
   }
 
   const db = getDemoDatabase();
@@ -971,13 +978,11 @@ export async function recordConversationTurn(params: {
   );
 }
 
-export async function getDashboardMetrics(businessId: string): Promise<DashboardMetrics> {
-  const [leads, appointments, conversations] = await Promise.all([
-    getLeads(businessId),
-    getAppointments(businessId),
-    getConversations(businessId),
-  ]);
-
+export function computeDashboardMetrics(
+  leads: Lead[],
+  appointments: Appointment[],
+  conversations: Array<Conversation & { messages: ChatMessage[] }>
+): DashboardMetrics {
   const totalLeads = leads.length;
   const newLeads = leads.filter((l) => l.status === "new").length;
   const totalAppointments = appointments.length;
@@ -1001,6 +1006,15 @@ export async function getDashboardMetrics(businessId: string): Promise<Dashboard
     aiConversations,
     conversionRate,
   };
+}
+
+export async function getDashboardMetrics(businessId: string): Promise<DashboardMetrics> {
+  const [leads, appointments, conversations] = await Promise.all([
+    getLeads(businessId),
+    getAppointments(businessId),
+    getConversations(businessId),
+  ]);
+  return computeDashboardMetrics(leads, appointments, conversations);
 }
 
 export async function getIntegrations(businessId: string): Promise<IntegrationItem[]> {

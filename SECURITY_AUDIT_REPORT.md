@@ -1,18 +1,17 @@
 # HomeServe AI — Security Audit Report (`front-desk`)
 
-**Audit Date:** 2026-12-10  
-**Overall Security Rating:** **MODERATE-LOW RISK (1 High-Priority Auth Gap Found)**
+**Audit Date:** 2026-12-17  
+**Overall Security Rating:** **LOW RISK (Hardening Complete for Portfolio & Early Client Launches)**
 
 ---
 
 ## Verified Security Controls
-- **Git Secret Hygiene:** `.gitignore` excludes `.env*` (`!.env.example`); secret scan of tracked/untracked source files found zero leaked credentials.
-- **Session Auth:** `bcryptjs` password hashing + `jose` HS256 `httpOnly` `sameSite: lax` cookies (`src/lib/auth/session.ts`). Dedicated `AUTH_SECRET` was missing in `.env` and has now been securely generated locally.
-- **Restricted Runtime DB Role:** `DATABASE_APP_URL` connects as `homeserve_app` (verified live).
-- **Rate Limiting & Prompt Injection Guard:** `src/app/api/chat/route.ts` enforces IP rate limiting (`30 req/min`) and `detectPromptInjection`.
-- **Security Headers:** `netlify.toml` configures `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and `X-Frame-Options: ALLOWALL` scoped only to `/embed/*`.
+- **Git Secret Hygiene:** `.gitignore` excludes `.env*` (`!.env.example`); zero credentials in tracked files.
+- **Session Auth:** `bcryptjs` + `jose` HS256 `httpOnly` `sameSite: lax` cookies (`src/lib/auth/session.ts`). Production throws if `AUTH_SECRET` is missing/short (fallback removed in prod).
+- **Restricted Runtime DB Role & Live RLS:** `homeserve_app` (`rolsuper=false, rolbypassrls=false`) with transaction-scoped `app.current_user_id` (`withDbUserContext`), verified live. System cron uses `withDbBypassRls` behind `CRON_SECRET` Bearer auth.
+- **Rate Limiting & Embed Origin Guard:** `/api/chat` (30 req/min) and `POST /api/appointments` (20 req/min) are IP-throttled. `/api/chat` enforces `businesses.approved_domains` & `EMBED_ALLOWED_ORIGINS` for `embed_widget` channel.
+- **Email Demo Isolation & Allowlist:** Public demo visitors (`is_demo = true`) are blocked from triggering real Resend emails (`blocked_demo`). In `EMAIL_MODE=test`, only `EMAIL_TEST_ALLOWLIST` addresses can receive emails.
+- **Google Calendar OAuth:** `authorizeNonDemoOwnerOrAdmin` (403 on demo/non-owner), HS256 JWT state + `httpOnly` cookie + nonce replay guard + AES-256-GCM encrypted tokens.
 
-## Open Security Issues
-1. **[HIGH] Missing Tenant Authorization on `GET` & `PATCH /api/appointments`:** `src/app/api/appointments/route.ts` reads `businessId` from query/body without calling `authorizeBusinessAccess(businessId)` (unlike `/api/dashboard` and `/api/leads` which do). For non-demo businesses, this exposes appointments cross-tenant.
-2. **[MEDIUM] Fallback Secret Chain in `src/lib/auth/session.ts`:** `getJwtSecret()` falls back to `WEBHOOK_SIGNING_SECRET`, `CRON_SECRET`, or a hardcoded string if `AUTH_SECRET` is unset in production. In production (`NODE_ENV === "production"`), missing `AUTH_SECRET` should throw instead of falling back.
-3. **[LOW] 9 of 16 Tables Have RLS Enabled:** Audit of `pg_tables` showed `rls_tables=9` out of `16`. Verify whether the remaining 7 tables require RLS policies.
+## Remaining Low-Priority Items (P1/P2)
+1. **[LOW] In-Memory Rate Limiter & OAuth Nonces:** Move `rateBuckets` and `usedOAuthNonces` to PostgreSQL/Upstash Redis for multi-instance serverless scaling.

@@ -1,19 +1,19 @@
 # HomeServe AI — Feature Verification Report (`front-desk`)
 
-**Audit Date:** 2026-12-10  
+**Audit Date:** 2026-12-17  
 **Repository:** `C:\Users\jhayo\OneDrive\Desktop\front-desk` (`https://github.com/yogita-06/front-desk.git`)
 
 ---
 
 ## Verified Test & Build Evidence
-- `npm test`: **5/5 passed** (`src/__tests__/homeserve.test.ts`)
-- `npm run lint`: **0 errors**
-- `npx tsc --noEmit`: **0 errors**
-- `npm run build`: **Passed** (Next.js 16.5.0 Turbopack, 23 routes)
-- `npm run test:e2e`: **4/4 passed** (`e2e/homeserve.spec.ts` on Chromium: desktop 1280px, tablet 768px, mobile 390px)
-- **Neon DB:** 16 tables verified (`appointments`, `audit_logs`, `business_hours`, `business_members`, `businesses`, `conversations`, `customers`, `follow_ups`, `integrations`, `knowledge_base`, `leads`, `messages`, `notifications`, `profiles`, `services`, `staff_availability`), `homeserve_app` role verified, 9 RLS tables, `no_overlapping_business_appointments` GiST exclusion constraint verified.
-- **Gemini API:** `GEMINI_MODEL=gemini-2.5-flash` in `.env` returned `404 NOT_FOUND`; `gemini-3.5-flash-lite` returned `PONG`.
-- **Resend API:** `GET https://api.resend.com/domains` returned `400: API key is invalid`.
-- **Google Calendar:** `GOOGLE_CLIENT_ID` missing from `.env`; `isGoogleCalendarConfigured()` returns `false`.
-- **Voice AI:** `/voice` Web Speech API (`SpeechRecognition` + `speechSynthesis`) + Three.js `ReceptionistOrb` verified in Playwright; Vapi/Retell/Twilio keys unconfigured.
-- **Security Audit:** `AUTH_SECRET` was missing in `.env` (fallback to `WEBHOOK_SIGNING_SECRET`) and was generated locally in `.env`. `GET/PATCH /api/appointments` does not call `authorizeBusinessAccess(businessId)`.
+- `npm test`: **8/8 passed** (`src/__tests__/homeserve.test.ts`, including Resend test-mode allowlist & demo visitor isolation).
+- `npm run lint`: **0 errors** (1 warning).
+- `npx tsc --noEmit`: **0 errors**.
+- `npm run build`: **Passed** (Next.js 16.5.0 Turbopack, 24 routes).
+- `npm run test:e2e`: **5/5 passed** (`e2e/homeserve.spec.ts`, 2.4m):
+  - Test 1 (Landing desktop/tablet/mobile + theme + FAQ): **PASSED** (37.6s)
+  - Test 2 (Live Gemini AI slot check + booking): **PASSED** (25.7s)
+  - Test 3 (Admin Dashboard tabs, CRM, KB, Settings): **PASSED** (7.3s — fixed via `inArray` batching in `getConversations` & removing duplicate `getDashboardMetrics` queries)
+  - Test 4 (Voice AI, Embed Widget, Demo Login): **PASSED** (6.9s)
+  - Test 5 (Non-demo owner login, Account Menu, Connect Google Calendar, Sign Out): **PASSED** (9.7s)
+- **Resend Email:** `RESEND_API_KEY` validated (`GET /domains` HTTP 200). `EMAIL_MODE=test`, `EMAIL_FROM="HomeServe AI <onboarding@resend.dev>"`, `EMAIL_TEST_ALLOWLIST` enforcement, public demo blocking (`blocked_demo`), PostgreSQL `notifications` + `audit_logs` delivery logging, and multi-tenant `/api/cron/reminders` persistence implemented. Live send of confirmation/reschedule/cancel/reminder emails pending user's approved Resend account email address.

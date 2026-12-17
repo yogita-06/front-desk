@@ -60,3 +60,21 @@ export async function withDbUserContext<T>(
     return await rlsStorage.run(txDb, fn);
   });
 }
+
+/**
+ * Executes `fn` inside a Drizzle transaction with `app.bypass_rls = 'on'`
+ * for authenticated system cron jobs (e.g., 24h appointment reminders).
+ */
+export async function withDbBypassRls<T>(fn: () => Promise<T>): Promise<T> {
+  if (!isDatabaseConfigured()) {
+    return await fn();
+  }
+  if (rlsStorage.getStore()) {
+    return await fn();
+  }
+  const rootDb = drizzle(getSqlClient(), { schema });
+  return await rootDb.transaction(async (txDb) => {
+    await txDb.execute(drizzleSql`SELECT set_config('app.bypass_rls', 'on', true)`);
+    return await rlsStorage.run(txDb, fn);
+  });
+}

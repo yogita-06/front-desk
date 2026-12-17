@@ -1,20 +1,18 @@
 # HomeServe AI — Remaining Tasks Checklist (`front-desk`)
 
-**Audit Date:** 2026-12-10
+**Audit Date:** 2026-12-17
 
 ---
 
-## P0 — Critical Launch Blockers
-1. **Update `GEMINI_MODEL` in `.env` (and hosting env) from `gemini-2.5-flash` to `gemini-3.5-flash-lite`** — Current model returns `404 NOT_FOUND` from Google Gemini API. (Est: 5 min | Manual: Yes)
-2. **Add `authorizeBusinessAccess(businessId)` to `GET` and `PATCH` in `src/app/api/appointments/route.ts`** — Prevents cross-tenant appointment reading/mutation on non-demo businesses. (Est: 1h | Manual: No)
-3. **Deploy to Netlify/Vercel & Configure Production Env Vars** — Set `.env` variables in hosting dashboard and verify `/api/health` on live URL. (Est: 1h | Manual: Yes)
+## P0 — Mandatory Before Public Portfolio Launch
+- **All code-level P0 blockers resolved!** (`npm test` 8/8, `npm run build` passed, `npm run test:e2e` 5/5, `README.md` updated).
+1. **Deploy to Netlify & Configure Production Env Vars** — Push approved commits and set `.env` variables in Netlify dashboard. *(Est: 1h | Manual: Yes | Paid: No)*
 
-## P1 — Required for Paying Clients
-1. **Replace Invalid `RESEND_API_KEY` & Verify Sending Domain** — Current key returns `400: API key is invalid`. Obtain valid key from Resend and verify DNS records. (Est: 1h | Manual: Yes | Free Tier)
-2. **Add `GOOGLE_CLIENT_ID` to `.env` & Test Live Google Calendar OAuth Sync** — Complete Google Cloud Console OAuth client setup and verify `/api/integrations/google-calendar/connect` + event creation. (Est: 2h | Manual: Yes | Free)
-3. **Verify RLS Policies on Remaining 7 Tables & Run Multi-Tenant Isolation Integration Test** — Ensure all 16 tables have complete tenant-scoped RLS policies. (Est: 2h | Manual: No)
-4. **Configure Scheduled Cron for `/api/cron/reminders`** — Set up Netlify Scheduled Function or external cron with `CRON_SECRET`. (Est: 1h | Manual: Yes)
+## P1 — Mandatory Before Onboarding Paying Clients
+1. **Send Live Test Emails (Confirmation, Reschedule, Cancel, Reminder)** — Add your Resend account email to `EMAIL_TEST_ALLOWLIST` in `.env` and trigger all 4 email flows. *(Est: 15m | Manual: Provide email | Paid: No)*
+2. **Verify Live Google Calendar OAuth & Event Sync with Real Google Account** + update `GOOGLE_REDIRECT_URI` for prod. *(Est: 1.5h | Manual: Yes | Paid: No)*
+3. **Verify Client Domain in Resend (Per Paying Client)** — Switch `EMAIL_MODE=production` and `EMAIL_FROM` to client's verified domain when onboarding a paying client. *(Est: 0.5h | Manual: Yes | Paid: No)*
+4. **Configure External/Netlify Cron for `/api/cron/reminders` & Add Error Monitoring (Sentry)** *(Est: 2h | Manual: Yes | Paid: No)*
 
-## P2 — Optional Future Enhancements
-1. **PSTN Telephony Voice AI (Vapi / Retell / Twilio)** — Connect real inbound phone numbers (requires paid telephony provider). (Est: 20h+ | Paid)
-2. **HubSpot CRM & WhatsApp Business API** — Add credentials and webhook handlers when clients request them. (Est: 16h+)
+## P2 — Optional Future Enhancements (Post-Revenue)
+- PSTN Telephony (Vapi / Retell / Twilio), HubSpot CRM, WhatsApp Business API, Stripe Billing.

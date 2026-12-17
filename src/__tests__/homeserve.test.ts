@@ -18,6 +18,11 @@ import {
   toDeterministicCalendarEventId,
   updateGoogleCalendarEvent,
 } from "@/lib/integrations/google-calendar";
+import {
+  getEmailMode,
+  isRecipientAllowlisted,
+  sendTransactionalEmail,
+} from "@/lib/integrations/email";
 import { bookAppointmentSchema, chatRequestSchema } from "@/lib/validation/schemas";
 
 describe("HomeServe AI Core Suite", () => {
@@ -215,6 +220,44 @@ describe("HomeServe AI Core Suite", () => {
     expect(toDeterministicCalendarEventId(demoAppt.id)).toBe(
       "hs123456781234412381231234567890ab"
     );
+  });
+
+  it("blocks demo email sends and enforces EMAIL_TEST_ALLOWLIST in test mode", async () => {
+    const prevKey = process.env.RESEND_API_KEY;
+    const prevMode = process.env.EMAIL_MODE;
+    const prevAllow = process.env.EMAIL_TEST_ALLOWLIST;
+
+    process.env.RESEND_API_KEY = "re_test_valid_mock_key";
+    process.env.EMAIL_MODE = "test";
+    process.env.EMAIL_TEST_ALLOWLIST = "approved@example.com";
+
+    expect(getEmailMode()).toBe("test");
+    expect(isRecipientAllowlisted("approved@example.com")).toBe(true);
+    expect(isRecipientAllowlisted("stranger@example.com")).toBe(false);
+
+    const demoBlocked = await sendTransactionalEmail({
+      to: "approved@example.com",
+      subject: "Demo test",
+      html: "<p>Hi</p>",
+      businessId: DEMO_BUSINESS_ID,
+      isDemo: true,
+    });
+    expect(demoBlocked.sent).toBe(false);
+    expect(demoBlocked.mode).toBe("blocked_demo");
+
+    const allowlistBlocked = await sendTransactionalEmail({
+      to: "stranger@example.com",
+      subject: "Non-allowlisted test",
+      html: "<p>Hi</p>",
+      businessId: "99999999-9999-4999-8999-999999999999",
+      isDemo: false,
+    });
+    expect(allowlistBlocked.sent).toBe(false);
+    expect(allowlistBlocked.mode).toBe("test_blocked_allowlist");
+
+    process.env.RESEND_API_KEY = prevKey;
+    process.env.EMAIL_MODE = prevMode;
+    process.env.EMAIL_TEST_ALLOWLIST = prevAllow;
   });
 });
 

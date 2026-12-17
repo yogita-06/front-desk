@@ -10,11 +10,13 @@ export interface SessionPayload {
 }
 
 function getJwtSecret(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET ||
-    process.env.WEBHOOK_SIGNING_SECRET ||
-    process.env.CRON_SECRET ||
-    "dev-only-fallback-secret-change-in-env";
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 16) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET must be configured in production.");
+    }
+    return new TextEncoder().encode("dev-only-fallback-secret-change-in-env");
+  }
   return new TextEncoder().encode(secret);
 }
 

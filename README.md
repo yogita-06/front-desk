@@ -1,6 +1,6 @@
 # HomeServe AI — 24/7 AI Front Desk & Appointment Automation Platform
 
-**HomeServe AI** is a full-stack, multi-tenant SaaS platform that gives HVAC, plumbing, electrical, cleaning, and appointment-based service businesses an intelligent 24/7 virtual receptionist powered by **Google Gemini**, **Supabase PostgreSQL**, and **Next.js**.
+**HomeServe AI** is a full-stack, multi-tenant SaaS platform that gives HVAC, plumbing, electrical, cleaning, and appointment-based service businesses an intelligent 24/7 virtual receptionist powered by **Google Gemini**, **Neon PostgreSQL + Drizzle ORM**, and **Next.js**.
 
 ---
 
@@ -18,9 +18,10 @@
 ## Tech Stack
 
 - **Frontend**: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Motion, React Three Fiber, Recharts, Lucide React
-- **AI**: Google Gemini API (`@google/genai`, `gemini-2.5-flash` free-tier compatible)
-- **Database & Auth**: Supabase PostgreSQL (16 tables, RLS, atomic booking RPC) & Supabase Auth
-- **Validation & Testing**: Zod, Vitest
+- **AI**: Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite`)
+- **Database & Auth**: Neon PostgreSQL + Drizzle ORM (16 tables, transaction-scoped RLS, atomic booking RPC, restricted `homeserve_app` role) & PostgreSQL Session Auth (`bcryptjs` + `jose`)
+- **Email & Calendar**: Resend (Test Mode with `onboarding@resend.dev` & allowlist, or Production verified domain) + Google Calendar OAuth 2.0 (AES-256-GCM encrypted tokens)
+- **Validation & Testing**: Zod, Vitest, Playwright E2E
 
 ---
 
@@ -34,7 +35,7 @@
    ```bash
    cp .env.example .env.local
    ```
-   Fill in `GEMINI_API_KEY` and Supabase keys (see [docs/SETUP_AND_CREDENTIALS.md](docs/SETUP_AND_CREDENTIALS.md)). Without external keys, the app runs cleanly in **ComfortPro Demo Mode**.
+   Fill in `GEMINI_API_KEY`, `DATABASE_URL`, and `AUTH_SECRET` (see [docs/SETUP_AND_CREDENTIALS.md](docs/SETUP_AND_CREDENTIALS.md)). Without external keys, the app runs cleanly in **ComfortPro Demo Mode**.
 3. **Run development server**
    ```bash
    npm run dev

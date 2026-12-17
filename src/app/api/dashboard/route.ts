@@ -4,12 +4,12 @@ import { getDb, isDatabaseConfigured, withDbUserContext } from "@/db";
 import * as schema from "@/db/schema";
 import { getSessionUser } from "@/lib/auth/session";
 import {
+  computeDashboardMetrics,
   DEMO_BUSINESS_ID,
   getAppointments,
   getBusinessBySlugOrId,
   getBusinessHours,
   getConversations,
-  getDashboardMetrics,
   getFollowUps,
   getIntegrations,
   getKnowledgeBaseForBusiness,
@@ -21,39 +21,9 @@ import {
 import { authorizeBusinessAccess } from "@/lib/security/auth-guard";
 import { businessSettingsSchema } from "@/lib/validation/schemas";
 
-async function resolveDefaultBusinessId(): Promise<string> {
-  if (!isDatabaseConfigured()) return DEMO_BUSINESS_ID;
-  const session = await getSessionUser();
-  if (!session) return DEMO_BUSINESS_ID;
-  const db = getDb();
-  const rows = await db
-    .select({
-      businessId: schema.businessMembers.businessId,
-      isDemo: schema.businesses.isDemo,
-    })
-    .from(schema.businessMembers)
-    .innerJoin(
-      schema.businesses,
-      eq(schema.businesses.id, schema.businessMembers.businessId)
-    )
-    .where(eq(schema.businessMembers.userId, session.userId));
-  if (rows.length === 0) return DEMO_BUSINESS_ID;
-  const nonDemo = rows.find((r) => !r.isDemo);
-  return nonDemo ? nonDemo.businessId : rows[0].businessId;
-}
-
 export async function GET(req: NextRequest) {
   const sessionUser = await getSessionUser();
   return await withDbUserContext(sessionUser?.userId, async () => {
-    const { searchParams } = new URL(req.url);
-    const businessId =
-      searchParams.get("businessId") ?? (await resolveDefaultBusinessId());
-
-    const auth = await authorizeBusinessAccess(businessId);
-    if (!auth.authorized) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     let availableBusinesses: Array<{
       id: string;
       name: string;
@@ -64,7 +34,7 @@ export async function GET(req: NextRequest) {
 
     if (isDatabaseConfigured() && sessionUser) {
       const db = getDb();
-      const rows = await db
+      availableBusinesses = await db
         .select({
           id: schema.businesses.id,
           name: schema.businesses.name,
@@ -78,12 +48,21 @@ export async function GET(req: NextRequest) {
           eq(schema.businesses.id, schema.businessMembers.businessId)
         )
         .where(eq(schema.businessMembers.userId, sessionUser.userId));
-      availableBusinesses = rows;
+    }
+
+    const { searchParams } = new URL(req.url);
+    const requestedId = searchParams.get("businessId");
+    const defaultBiz =
+      availableBusinesses.find((b) => !b.is_demo) ?? availableBusinesses[0];
+    const businessId = requestedId ?? defaultBiz?.id ?? DEMO_BUSINESS_ID;
+
+    const auth = await authorizeBusinessAccess(businessId);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const [
       business,
-      metrics,
       leads,
       appointments,
       conversations,
@@ -95,7 +74,6 @@ export async function GET(req: NextRequest) {
       businessHours,
     ] = await Promise.all([
       getBusinessBySlugOrId(businessId),
-      getDashboardMetrics(businessId),
       getLeads(businessId),
       getAppointments(businessId),
       getConversations(businessId),
@@ -106,6 +84,8 @@ export async function GET(req: NextRequest) {
       getServicesForBusiness(businessId),
       getBusinessHours(businessId),
     ]);
+
+    const metrics = computeDashboardMetrics(leads, appointments, conversations);
 
     return NextResponse.json({
       user: sessionUser,

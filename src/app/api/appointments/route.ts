@@ -18,6 +18,7 @@ import {
   sendCancellationEmail,
   sendRescheduleEmail,
 } from "@/lib/integrations/email";
+import { checkPersistentRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { authorizeBusinessAccess } from "@/lib/security/auth-guard";
 import {
   bookAppointmentSchema,
@@ -41,6 +42,15 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rate = await checkPersistentRateLimit(`appointments:${ip}`, 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many booking requests. Please wait a moment and try again." },
+        { status: 429 }
+      );
+    }
+
     const session = await getSessionUser();
     return await withDbUserContext(session?.userId, async () => {
       const body = await req.json();
@@ -52,8 +62,9 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const targetBusinessId = parsed.data.businessId ?? DEMO_BUSINESS_ID;
       const result = await bookAppointment({
-        businessId: parsed.data.businessId ?? DEMO_BUSINESS_ID,
+        businessId: targetBusinessId,
         ...parsed.data,
       });
 
@@ -66,7 +77,9 @@ export async function POST(req: NextRequest) {
 
       const [calendarStatus, emailStatus] = await Promise.all([
         syncAppointmentToGoogleCalendar(result.appointment),
-        sendBookingConfirmationEmail(result.appointment),
+        sendBookingConfirmationEmail(result.appointment, {
+          isDemo: result.appointment.business_id === DEMO_BUSINESS_ID,
+        }),
       ]);
 
       return NextResponse.json(
@@ -110,7 +123,7 @@ export async function PATCH(req: NextRequest) {
         }
         const [calendarStatus, emailStatus] = await Promise.all([
           deleteGoogleCalendarEvent(res.appointment),
-          sendCancellationEmail(res.appointment),
+          sendCancellationEmail(res.appointment, { isDemo: auth.isDemo }),
         ]);
         return NextResponse.json({
           appointment: res.appointment,
@@ -131,7 +144,7 @@ export async function PATCH(req: NextRequest) {
       }
       const [calendarStatus, emailStatus] = await Promise.all([
         updateGoogleCalendarEvent(res.appointment),
-        sendRescheduleEmail(res.appointment),
+        sendRescheduleEmail(res.appointment, { isDemo: auth.isDemo }),
       ]);
       return NextResponse.json({
         appointment: res.appointment,

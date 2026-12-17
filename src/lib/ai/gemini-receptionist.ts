@@ -22,6 +22,12 @@ import {
   syncAppointmentToGoogleCalendar,
   updateGoogleCalendarEvent,
 } from "@/lib/integrations/google-calendar";
+import { checkAndRecordDailyAiUsage } from "@/lib/security/rate-limit";
+import {
+  sendBookingConfirmationEmail,
+  sendCancellationEmail,
+  sendRescheduleEmail,
+} from "@/lib/integrations/email";
 import type { Appointment, Service, TimeSlot } from "@/types/domain";
 
 export interface ReceptionistResult {
@@ -230,6 +236,21 @@ export async function runReceptionistTurn(params: {
     });
   }
 
+  const usage = await checkAndRecordDailyAiUsage({
+    businessId: business.id,
+    model: modelName,
+  });
+  if (!usage.allowed) {
+    return {
+      reply:
+        "Our AI receptionist has reached today's usage limit. Please call our office directly or leave your contact details and our team will follow up shortly.",
+      aiPowered: false,
+      model: `${modelName} (daily_cap_reached)`,
+      toolsExecuted: [],
+      uiHints,
+    };
+  }
+
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
   const todayIso = new Date().toISOString().split("T")[0];
 
@@ -356,7 +377,10 @@ Rules you MUST follow:
               ...parsed.data,
             });
             if (booked.appointment) {
-              await syncAppointmentToGoogleCalendar(booked.appointment);
+              await Promise.all([
+                syncAppointmentToGoogleCalendar(booked.appointment),
+                sendBookingConfirmationEmail(booked.appointment, { isDemo: business.is_demo }),
+              ]);
               uiHints.bookedAppointment = booked.appointment;
               result = {
                 success: true,
@@ -377,7 +401,10 @@ Rules you MUST follow:
               ...parsed.data,
             });
             if (resched.appointment) {
-              await updateGoogleCalendarEvent(resched.appointment);
+              await Promise.all([
+                updateGoogleCalendarEvent(resched.appointment),
+                sendRescheduleEmail(resched.appointment, { isDemo: business.is_demo }),
+              ]);
             }
             result = resched.appointment
               ? { success: true, appointment: resched.appointment }
@@ -393,7 +420,10 @@ Rules you MUST follow:
               ...parsed.data,
             });
             if (cancelled.appointment) {
-              await deleteGoogleCalendarEvent(cancelled.appointment);
+              await Promise.all([
+                deleteGoogleCalendarEvent(cancelled.appointment),
+                sendCancellationEmail(cancelled.appointment, { isDemo: business.is_demo }),
+              ]);
             }
             result = cancelled.appointment
               ? { success: true, appointment: cancelled.appointment }

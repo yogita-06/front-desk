@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { runReceptionistTurn } from "@/lib/ai/gemini-receptionist";
 import { getBusinessBySlugOrId, recordConversationTurn } from "@/lib/data/repository";
 import {
-  checkRateLimit,
+  checkPersistentRateLimit,
   detectPromptInjection,
   getClientIp,
 } from "@/lib/security/rate-limit";
@@ -12,7 +12,7 @@ import { chatRequestSchema } from "@/lib/validation/schemas";
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req.headers);
-    const rate = checkRateLimit(`chat:${ip}`, 30, 60_000);
+    const rate = await checkPersistentRateLimit(`chat:${ip}`, 30, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Too many requests. Please wait a moment before sending another message." },
@@ -44,6 +44,42 @@ export async function POST(req: NextRequest) {
     const business = await getBusinessBySlugOrId(parsed.data.businessSlug);
     if (!business) {
       return NextResponse.json({ error: "Business not found" }, { status: 404 });
+    }
+
+    if (parsed.data.channel === "embed_widget") {
+      const originHeader = req.headers.get("origin");
+      if (originHeader) {
+        try {
+          const originHost = new URL(originHeader).host.toLowerCase();
+          const isLocal =
+            originHost.startsWith("localhost:") ||
+            originHost === "localhost" ||
+            originHost.startsWith("127.0.0.1:") ||
+            originHost === "127.0.0.1";
+          const envOrigins = (process.env.EMBED_ALLOWED_ORIGINS ?? "")
+            .split(",")
+            .map((o) => o.trim().toLowerCase())
+            .filter(Boolean);
+          const allowedHosts = new Set([
+            ...business.approved_domains.map((d) => d.toLowerCase()),
+            ...envOrigins.map((o) => {
+              try {
+                return new URL(o).host.toLowerCase();
+              } catch {
+                return o;
+              }
+            }),
+          ]);
+          if (!isLocal && allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+            return NextResponse.json(
+              { error: "Origin not authorized for this embed widget." },
+              { status: 403 }
+            );
+          }
+        } catch {
+          // Ignore malformed Origin header
+        }
+      }
     }
 
     const result = await runReceptionistTurn({
